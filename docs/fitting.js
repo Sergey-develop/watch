@@ -1,6 +1,6 @@
 import {Watch} from './render.js?e25e7771a9';
-import {Tracker} from './pose.js?76c1aa71ec';
-import {DisplayPose} from './display.js?bd57bf3f08';
+import {Tracker} from './pose.js?5f5d8b95f7';
+import {DisplayPose} from './display.js?5b4f61499e';
 import {WristRest} from './rest.js?v=10';
 
 const video=document.getElementById('video'),room=document.getElementById('room');
@@ -35,8 +35,17 @@ export function stop(){
 function clearTracking(){
   pose=null;tracker.reset();rest.reset();display.reset();draw(null);
 }
-function send(){
+function send(preview=false){
   const frame=current.getImageData(0,0,current.canvas.width,current.canvas.height);
+  // Use the same pixels before transferring ownership to the worker. A
+  // fast detector used to leave most video frames without a preview.
+  if(preview&&pose?.fit&&!rest.locked&&latest-pose.stamp<95){
+    const early=tracker.follow({canvas:frame,frame},latest,true);
+    if(early&&early.pos.distanceTo(pose.pos)>.016*pose.width){
+      display.observe(early,latest);
+      observed=latest;
+    }
+  }
   busy=true;
   worker.postMessage({frame,stamp:latest},[frame.data.buffer]);
 }
@@ -86,7 +95,7 @@ function capture(){
   }
   latest=performance.now();
   current.drawImage(video,0,0,w,h);
-  if(!busy)send();
+  if(!busy)send(true);
   else if(pose&&!rest.locked&&latest-pose.stamp<135&&latest>observed){
     const predicted=tracker.follow(current,latest);
     if(predicted){display.observe(predicted,latest);observed=latest}

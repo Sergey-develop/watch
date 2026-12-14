@@ -74,7 +74,10 @@ export class DisplayPose {
     const angle=this.rotation.angleTo(ID);
     const t=Math.min(ms/10,.14/Math.max(.0001,angle));
     this.turn.copy(p.q).multiply(this.delta.copy(ID).slerp(this.rotation,t));
-    out.pos.lerp(this.point,blend);
+    // A verified contour belongs to the video frame already on screen.
+    // Follow it promptly, without adding prediction on top of optical flow.
+    const direct=p.contour&&age<34;
+    out.pos.lerp(direct?p.pos:this.point,direct?Math.max(blend,1-Math.exp(-dt/11.5)):blend);
     // Ease back into tracking after a hold, even if several camera frames
     // of rotation accumulated while the movement was being confirmed.
     out.q.rotateTowards(this.turn,Math.min(dt*.009,blend*out.q.angleTo(this.turn)));

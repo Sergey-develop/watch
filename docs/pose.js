@@ -157,6 +157,7 @@ export class Tracker {
     this.roll=null;this.rate=0;this.mirrors=0;this.angularSpeed=0;
     this.thickness=1;this.calibration=null;
     this.correction=null;this.ref=null;this.spin=null;
+    this.relocation=null;
   }
   follow(ctx,stamp,requireContour=false){
     if(!this.last||!this.ref)return null;
@@ -184,7 +185,7 @@ export class Tracker {
       }
     }
     if(requireContour&&!matched)return null;
-    return {...last,pos,q};
+    return {...last,pos,q,contour:matched};
   }
   solve(data,ctx,refine,freeze=false){
     const {points,world,side,stamp}=data;
@@ -194,6 +195,18 @@ export class Tracker {
     const p=points.map(a=>V(a.x*w,(1-a.y)*h,-a.z*w));
     const m=world.map(a=>V(a.x,-a.y,-a.z));
     const wrist=p[0].clone().setZ(0);
+    // An isolated detection elsewhere must not reset the wrist history.
+    // Let a second nearby observation confirm an actual relocation.
+    const prior=this.last;
+    if(prior&&this.w===w&&this.h===h&&stamp-prior.stamp<95&&
+       wrist.distanceTo(prior.pos)>.8*prior.width){
+      if(!this.relocation||wrist.distanceTo(this.relocation)>.45*prior.width){
+        this.relocation=wrist;
+        return null;
+      }
+      this.reset();
+    }
+    this.relocation=null;
     const long=middle(p).sub(p[0]),wide=span(p);
     const axis=long.clone().setZ(0);
     const length=axis.length(),breadth=wide.clone().setZ(0).length();
