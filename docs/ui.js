@@ -3,7 +3,6 @@ const $=id=>document.getElementById(id);
 const buttons=Array.from(document.querySelectorAll('.choice'));
 const gallery=$('gallery'), page=$('page'), overlay=$('details');
 const block=id=>$(id).content.cloneNode(true);
-const original=buttons.map(b=>b.firstElementChild.cloneNode(true));
 let selected=null,focusReturn,session=0,camera,layout,closing;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 let keyboard=false;
@@ -18,7 +17,7 @@ function centerChoice(smooth){
   gallery.scrollTo({left:Math.max(0,x-layout.stripWidth/2),behavior:smooth?'smooth':'instant'});
 }
 function showContent(){
-  const id=selected===null?'sample':'card'+selected;
+  const id='card'+(selected??0);
   page.replaceChildren(block((layout.compact?'small':'')+id));
 }
 function resize(){
@@ -40,7 +39,7 @@ function select(i){
     b.setAttribute('aria-pressed',String(active));
     if(!changed&&i!==null)return;
     const prev=b.lastElementChild;
-    b.replaceChildren(i===null?original[j].cloneNode(true):block((active?'active':'rest')+b.dataset.i));
+    b.replaceChildren(block((active?'active':'rest')+b.dataset.i));
     if(i!==null&&animate()){
       b.prepend(prev);
       const fade=b.lastElementChild.animate([{opacity:0},{opacity:1}],{duration:210,easing:'ease-out'});
@@ -131,7 +130,7 @@ $('start').onclick=async()=>{
   centerChoice(false);
   if(location.protocol==='file:'||!navigator.mediaDevices)return;
   try{
-    camera=await import('./fitting.js?fc3628e258');
+    camera=await import('./fitting.js?b0587c5178');
     if(session===token)await camera.start(selected??0);
   }catch(error){console.warn('Примерочная открыта без видеопотока.',error.name)}
 };

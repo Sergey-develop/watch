@@ -3,13 +3,15 @@ import {GLTFLoader} from './loaders/GLTFLoader.js';
 import {RoomEnvironment} from './environments/RoomEnvironment.js';
 
 const X=new T.Vector3(1,0,0);
-// Transparent photos in source pixels: file, left, top, right, bottom, dial centre Y.
+// The approved active thumbnails in Figma are the source for every dial.
+// Crop coordinates in pixels: left, top, right, bottom, dial centre Y.
 const catalogue=[
-  ['9c4bc3a4f4',191,58,658,779,355],['e0a00371df',93,79,573,842,390],
-  ['e8d45e1a3f',195,55,650,778,349],['e8189ba327',199,58,650,780,350],
-  ['ea87ac9bd5',83,15,528,885,368],['c50d50f029',228,64,618,794,376],
-  ['6f0934ddbf',768,245,1272,1163,648],['cd4ad3f4e6',175,57,674,806,390]
+  [191,58,658,779,355],[93,79,573,842,390],
+  [195,55,650,778,349],[199,58,650,780,350],
+  [83,15,528,885,368],[228,64,618,794,376],
+  [768,245,1272,1163,648],[23,0,430,614,259]
 ];
+const photoSource=i=>document.getElementById('active'+i).content.querySelector('img').getAttribute('src');
 export class Watch {
   constructor(canvas){
     this.renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true});
@@ -99,7 +101,7 @@ export class Watch {
     this.item=0;
     for(const sign of [-1,1]){
       const pin=new T.Mesh(new T.CylinderGeometry(.8,.8,21,16),
-        new T.MeshStandardMaterial({color:0xb88642,metalness:.85,roughness:.3}));
+        new T.MeshStandardMaterial({color:0xaaa9a5,metalness:.85,roughness:.3}));
       pin.rotation.z=Math.PI/2;pin.position.set(0,22.05*sign,23.1);
       this.solid.add(pin);
     }
@@ -112,7 +114,11 @@ export class Watch {
       if(!o.isMesh)return;
       const m=o.material;
       m.side=T.FrontSide;
-      if(m.name==='Leather')m.clippingPlanes=[this.horizon];
+      if(m.name==='Gold'||m.name==='Satin')m.color.set(0xbab9b6);
+      if(m.name==='Leather'){
+        m.clippingPlanes=[this.horizon];
+        m.color.set(0x171719);
+      }
       if(m.name==='Crystal'){
         m.transparent=true;m.opacity=.115;m.depthWrite=false;m.roughness=.08;
       }
@@ -136,6 +142,19 @@ export class Watch {
         m.color.set(0xffffff);m.metalness=.13;
       }
     });
+    // Keep the supplied case, crystal, strap and clasp. The original model
+    // lacks two dial maps. Place the matching Figma dial under the crystal.
+    const dial=new T.TextureLoader().load(photoSource(2),map=>{
+      map.colorSpace=T.SRGBColorSpace;
+      map.repeat.set(-332/850,332/850);
+      map.offset.set((423+166)/850,1-(349+166)/850);
+      face.visible=true;
+    });
+    const face=new T.Mesh(new T.CircleGeometry(16.55,96),
+      new T.MeshBasicMaterial({map:dial,toneMapped:false}));
+    face.position.z=31.35;
+    face.visible=false;
+    this.solid.add(face);
     this.solid.add(scene);
     this.loaded=true;
     this.setItem(this.item);
@@ -151,9 +170,9 @@ export class Watch {
     this.keeper.color.set(i===7?0x721821:i===4?0x263936:0x1d1b1b);
     for(const m of this.photos.values())m.visible=false;
     if(this.solid.visible)return;
-    const [file,l,t,r,b,cy]=catalogue[i];
+    const [l,t,r,b,cy]=catalogue[i];
     if(!this.photos.has(i)){
-      const tex=new T.TextureLoader().load('./assets/'+file+'.png',map=>{
+      const tex=new T.TextureLoader().load(photoSource(i),map=>{
         const {width:w,height:h}=map.image;
         // Compensate for the mirrored video so the dial stays readable.
         map.repeat.set((l-r)/w,(b-t)/h);
