@@ -39,7 +39,13 @@ function palmRoll(p,lateral,front,length,hand,wide,real){
   const edge=ramp(1-Math.abs(projected),.12,.8);
   const direction=Math.sign(cue||s||thumb);
   const sin=direction*Math.max(Math.abs(cue),edge*Math.sqrt(1-projected**2));
-  const cos=projected*.73+c*.27;
+  // When the palm is in profile the network may artificially separate
+  // occluded knuckles. Extended fingers supply a second span estimate.
+  const tip=p[20].clone().sub(p[8]).dot(lateral)/length;
+  const extended=Math.min(...[8,12,16,20].map(i=>p[i].distanceTo(p[0])))/length;
+  const overlap=ramp(extended,1.35,1.65)*(1-ramp(Math.abs(tip),.1,.55))*
+    ramp(Math.abs(s),.52,.83)*(1-ramp(Math.abs(projected),.48,.78));
+  const cos=(projected*.73+c*.27)*(1-.68*overlap);
   if(Math.hypot(cos,sin)<.2)return null;
   return {angle:Math.atan2(sin,cos),cue:thumb*agree,projected};
 }
@@ -55,7 +61,7 @@ function crop(ctx,wrist,estimate){
   return {x,y,W,H,h,pixels:ctx.getImageData(x,y,W,H).data};
 }
 
-function edges(tile,wrist,forward,estimate){
+function edges(tile,wrist,forward,estimate,profile=false){
   const {pixels,x,y,W,H,h}=tile;
   const across=V(forward.y,-forward.x);
   const hits=[];
@@ -66,9 +72,9 @@ function edges(tile,wrist,forward,estimate){
       return i<0||i>=W||j<0||j>=H?-1:(j*W+i)*4;
     }
     function find(sign){
-      let best=19,result=null;
+      let best=profile?5:19,result=null;
       const step=Math.max(1,estimate*.011);
-      for(let d=estimate*.22;d<estimate*.83;d+=step){
+      for(let d=estimate*(profile?.06:.22);d<estimate*(profile?1.12:.83);d+=step){
         const a=sample(sign*(d-step*1.6)),b=sample(sign*(d+step*1.6));
         if(a<0||b<0)continue;
         let delta=0;
@@ -95,6 +101,7 @@ function edges(tile,wrist,forward,estimate){
   if(valid.length<4)return null;
   // Width measured along an oblique scan exceeds the normal section.
   const spread=median(valid.map(a=>Math.abs(a.offset-intercept-slope*estimate*a.dist)));
+  if(profile&&(valid.length<6||spread>.026*estimate||Math.abs(slope)>.36))return null;
   const quality=Math.min(1,valid.length/7)*(1-.55*ramp(spread/estimate,.008,.045));
   return {width:median(valid.map(a=>a.width))/Math.hypot(1,slope),slope,intercept,quality};
 }
@@ -272,6 +279,14 @@ export class Tracker {
         if(fit)fit.intercept+=shift;
       }
     }
+    // At a quarter turn, weak boundaries and an off-centre landmark can
+    // defeat the ordinary scan. Require six consistent paired sections
+    // before accepting a lower-contrast, wider search around the arm.
+    if(!fit&&refine&&tile&&Math.abs(dz)>.67){
+      const natural=along*(this.calibration??1);
+      const estimate=natural*Math.max(.91,aspect);
+      fit=edges(tile,wrist,scan,estimate,true);
+    }
     const acrossScan=V(scan.y,-scan.x),arm=axis.clone();
     let midline;
     // Keep an estimate in palm-relative units across brief contour dropouts.
@@ -287,7 +302,8 @@ export class Tracker {
         const sinEdge=Math.sqrt(clamp((1-ratio*ratio)/(1-minor*minor),0,1));
         const angle=Math.asin(sinEdge);
         const candidate=Math.sign(dz)*(cos<0?Math.PI-angle:angle);
-        const k=.48*fit.quality*ramp(1-ratio,.025,.14)*ramp(Math.abs(cos),.12,.53);
+        const k=.48*fit.quality*ramp(1-ratio,.025,.14)*ramp(Math.abs(cos),.12,.53)
+          *ramp(Math.abs(palm.projected),.22,.58);
         roll+=k*clamp(candidate-roll,-.45,.45);
         dz=Math.sin(roll);cos=Math.cos(roll);
         aspect=Math.hypot(cos,depthRatio*this.thickness*dz);
@@ -415,8 +431,15 @@ export class Tracker {
     // Otherwise the depth mask can be a few frames wider than the real arm.
     const bandCos=V(0,1).applyQuaternion(q).dot(armSide);
     const bandSin=V(0,0,1).applyQuaternion(q).dot(armSide);
+    const profile=ramp(Math.abs(bandSin),.77,.97);
+    // At the side the back of the case must meet the visible dorsal
+    // boundary. Scale depth, not the dial diameter, for a thicker wrist.
+    if(fit&&!freeze&&profile>0){
+      const depth=fit.width/(width*depthRatio);
+      this.thickness+=gain(dt,24*profile*fit.quality)*(clamp(depth,.86,1.52)-this.thickness);
+    }
     const projected=Math.hypot(bandCos,bandSin*depthRatio*this.thickness);
-    const radius=fit&&!freeze?clamp(fit.width/(width*projected),.89,1.11):1;
+    const radius=fit&&!freeze?clamp(fit.width/(width*projected),.89,1.11+.12*profile):1;
     const contact=prev?prev.contact+gain(dt,fit?32*fit.quality:5)*(radius-prev.contact):radius;
     this.ref={tile,pos:wrist.clone(),axis:arm,width,aspect:projected*contact};
     return this.last={pos:wrist,width,q,right,stamp,fit:!!fit,thickness:this.thickness,contact};

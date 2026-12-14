@@ -28,6 +28,28 @@ const errors={
   boot:'Не удалось загрузить примерочную',insecure:'Откройте примерочную по HTTPS или из приложения'
 };
 let noticeTimer,slowTimer,switchTimer,started=false;
+let offlinePending=false;
+async function prepareOffline(){
+  if(offlinePending||!navigator.onLine||!('serviceWorker' in navigator)||
+     !(location.protocol==='https:'||location.hostname==='127.0.0.1'))return;
+  offlinePending=true;
+  try{
+    const revision=new URL(document.querySelector('script[src^="ui.js"]').src).search;
+    const path=new URL('./offline.js'+revision,location.href);
+    const reg=await navigator.serviceWorker.register(path.href);
+    if(reg.active?.scriptURL===path.href)return;
+    const worker=reg.installing||reg.waiting;
+    if(!worker)return;
+    worker.addEventListener('statechange',()=>{
+      if(worker.state==='redundant')offlinePending=false;
+      if(worker.state!=='activated'||!started||roomEl.hidden||
+         (notice.dataset.stage&&notice.dataset.stage!=='ready'))return;
+      showStatus('offline');
+      noticeTimer=setTimeout(()=>showStatus(''),3200);
+    });
+  }catch{offlinePending=false}
+}
+progress.offline='Можно открывать без интернета';
 function cameraStatus(stage,reason){
   // Avoid flashing the notice when switching between cached dials.
   clearTimeout(switchTimer);
@@ -38,6 +60,7 @@ function cameraStatus(stage,reason){
   if(stage==='ready'){
     if(started&&notice.dataset.stage!=='model')return;
     started=true;
+    prepareOffline();
   }
   showStatus(stage,reason);
 }
@@ -49,7 +72,7 @@ function showStatus(stage,reason){
   const error=stage==='error';
   retry.hidden=!error||reason==='insecure';
   message.textContent=error?errors[reason]:progress[stage]||'';
-  if(!stage||error)return;
+  if(!stage||error||stage==='offline')return;
   if(stage==='ready'){
     noticeTimer=setTimeout(()=>showStatus(''),3000);
     return;
@@ -187,7 +210,7 @@ async function connect(){
   showStatus('boot');
   if(location.protocol==='file:'||!navigator.mediaDevices?.getUserMedia)return showStatus('error','insecure');
   try{
-    camera=await import('./fitting.js?e599ecafcd');
+    camera=await import('./fitting.js?58acda980b');
     if(session===token)await camera.start(selected??0,(stage,reason)=>{
       if(token===session)cameraStatus(stage,reason);
     });
