@@ -23,8 +23,6 @@ video:not(.playing){visibility:hidden}
 .guide{transition:opacity 180ms ease-out}
 .tracking .guide{opacity:0}
 #room[inert] #spec{visibility:hidden}
-#room[inert] #scene>.guide{translate:-51px 1px}
-#room[inert] #bar .guide{translate:0 -54px}
 #gallery{height:323px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:pan-x;overscroll-behavior:contain}
 #gallery::-webkit-scrollbar,#page::-webkit-scrollbar{display:none}
 #strip{width:3676px;height:323px;display:flex;gap:20px}
