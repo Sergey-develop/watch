@@ -106,6 +106,41 @@ function edges(tile,wrist,forward,estimate,profile=false){
   return {width:median(valid.map(a=>a.width))/Math.hypot(1,slope),slope,intercept,quality};
 }
 
+// Measure across the actual band, not the wrist landmark. The two sections
+// can differ appreciably on a tapered arm, especially close to the camera.
+function bandSection(tile,center,axis,width,expected,proximal=false){
+  const {pixels,x,y,W,H,h}=tile;
+  const sample=(u,v)=>{
+    const i=Math.round(center.x+u*axis.y+v*axis.x-x);
+    const j=Math.round(h-center.y+u*axis.x-v*axis.y-y);
+    return i<0||j<0||i>=W||j>=H?-1:(j*W+i)*4;
+  };
+  const step=Math.max(1,width*.009);
+  const sides=[];
+  for(const sign of [-1,1]){
+    const hits=[];
+    for(let k=-4;k<=4;k++){
+      const v=(proximal?k-4:k)*width*.045;
+      let peak=12,at=0;
+      for(let d=width*.10;d<width*.84;d+=step){
+        const a=sample(sign*(d-step),v),b=sample(sign*(d+step),v);
+        if(a<0||b<0)continue;
+        const diff=Math.abs(pixels[a]-pixels[b])+Math.abs(pixels[a+1]-pixels[b+1])+Math.abs(pixels[a+2]-pixels[b+2]);
+        const score=diff/(1+4*((d-expected*.5)/width)**2);
+        if(score>peak){peak=score;at=d}
+      }
+      if(at)hits.push(at);
+    }
+    if(hits.length<5)return null;
+    const d=median(hits);
+    if(hits.filter(a=>Math.abs(a-d)<width*.061).length<5)return null;
+    sides.push(d);
+  }
+  const span=sides[0]+sides[1];
+  if(span<.48*width||span>1.25*width)return null;
+  return {span,offset:(sides[1]-sides[0])*.5};
+}
+
 // Estimate the displacement of textured patches on the wrist, independently
 // of the hand network. A match always starts at the last measured frame.
 function motion(ref,tile){
@@ -165,6 +200,7 @@ export class Tracker {
     this.thickness=1;this.calibration=null;
     this.correction=null;this.ref=null;this.spin=null;
     this.relocation=null;
+    this.initialSide=null;
   }
   follow(ctx,stamp,requireContour=false){
     if(!this.last||!this.ref)return null;
@@ -228,6 +264,12 @@ export class Tracker {
     const front=axis.clone().multiplyScalar(-pitch).setZ(flat);
     if(this.last&&(stamp-this.last.stamp>300||this.w!==w||this.h!==h||
        this.last.pos.distanceTo(wrist)>this.last.width*1.6))this.reset();
+    // Handedness remains fixed through a turn. Require confirmation before
+    // locking a low-confidence first label on a partially cropped hand.
+    if(!this.last&&side.score<.78&&this.initialSide!==side.categoryName){
+      this.initialSide=side.categoryName;
+      return null;
+    }
     const palm=palmRoll(p,lateral,front,length,(this.side||side.categoryName)==='Right'?1:-1,wide,span(m).normalize());
     if(!palm)return null;
     let roll=palm.angle;
@@ -432,15 +474,33 @@ export class Tracker {
     const bandCos=V(0,1).applyQuaternion(q).dot(armSide);
     const bandSin=V(0,0,1).applyQuaternion(q).dot(armSide);
     const profile=ramp(Math.abs(bandSin),.77,.97);
+    const alongBand=V(right?-1:1,0,0).applyQuaternion(q);
+    const center=wrist.clone().addScaledVector(alongBand,-.66*width);
+    const toward=alongBand.setZ(0).normalize();
+    let band=null;
+    if(tile&&refine&&!freeze&&Math.abs(bandSin)>.52){
+      const expected=width*Math.hypot(bandCos,bandSin*depthRatio*this.thickness);
+      band=bandSection(tile,center,toward,width,expected);
+      if(!band||profile>.4){
+        // The near end of the band may straddle the narrower base of the
+        // palm. Include the forearm-facing half of the same strap.
+        const inner=bandSection(tile,center,toward,width,expected,true);
+        if(inner&&(!band||inner.span>band.span*1.07))band=inner;
+      }
+    }
+    const spanAtWatch=band?.span??fit?.width;
+    if(band&&Math.abs(band.offset)<.35*width){
+      wrist.addScaledVector(V(toward.y,-toward.x),band.offset*gain(dt,55)*ramp(Math.abs(bandSin),.52,.83));
+    }
     // At the side the back of the case must meet the visible dorsal
     // boundary. Scale depth, not the dial diameter, for a thicker wrist.
-    if(fit&&!freeze&&profile>0){
-      const depth=fit.width/(width*depthRatio);
-      this.thickness+=gain(dt,24*profile*fit.quality)*(clamp(depth,.86,1.52)-this.thickness);
+    if(spanAtWatch&&!freeze&&profile>0){
+      const depth=spanAtWatch/(width*depthRatio);
+      this.thickness+=gain(dt,24*profile*(band?1:fit.quality))*(clamp(depth,.86,1.52)-this.thickness);
     }
     const projected=Math.hypot(bandCos,bandSin*depthRatio*this.thickness);
-    const radius=fit&&!freeze?clamp(fit.width/(width*projected),.89,1.11+.12*profile):1;
-    const contact=prev?prev.contact+gain(dt,fit?32*fit.quality:5)*(radius-prev.contact):radius;
+    const radius=spanAtWatch&&!freeze?clamp(spanAtWatch/(width*projected),.89,1.11+.16*profile):1;
+    const contact=prev?prev.contact+gain(dt,band?52:fit?32*fit.quality:5)*(radius-prev.contact):radius;
     this.ref={tile,pos:wrist.clone(),axis:arm,width,aspect:projected*contact};
     return this.last={pos:wrist,width,q,right,stamp,fit:!!fit,thickness:this.thickness,contact};
   }
