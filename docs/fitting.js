@@ -1,10 +1,12 @@
 import {Watch} from './render.js?v=7';
 import {Tracker} from './pose.js?v=8';
-import {DisplayPose} from './display.js?v=8';
+import {DisplayPose} from './display.js?v=9';
+import {WristRest} from './rest.js?v=9';
 
 const video=document.getElementById('video'),room=document.getElementById('room');
 const makeContext=()=>document.createElement('canvas').getContext('2d',{alpha:false,willReadFrequently:true});
 const current=makeContext(),tracker=new Tracker(),display=new DisplayPose();
+const rest=new WristRest();
 const options={shift:36,size:100,mask:true,flip:false,roll:0};
 let generation=0,worker,watch,stream,pose,frameId,raf,latest=-1,busy=false,limit=448,item=0;
 let rateMs=0,observed=-1;
@@ -26,7 +28,10 @@ export function stop(){
   stream?.getTracks().forEach(t=>t.stop());
   video.pause();video.srcObject=null;video.classList.remove('playing');
   worker=stream=frameId=undefined;
-  busy=false;latest=observed=-1;rateMs=0;pose=null;tracker.reset();display.reset();draw(null);
+  busy=false;latest=observed=-1;rateMs=0;clearTracking();
+}
+function clearTracking(){
+  pose=null;tracker.reset();rest.reset();display.reset();draw(null);
 }
 function send(){
   const frame=current.getImageData(0,0,current.canvas.width,current.canvas.height);
@@ -43,11 +48,18 @@ function result(data){
   const found=tracker.solve(data,{canvas:data.frame,frame:data.frame},true,false);
   rateMs=rateMs?rateMs*.9+data.ms*.1:data.ms;
   if(found)pose=found;
-  else if(!pose||data.stamp-pose.stamp>105){
+  else if(!pose||data.stamp-pose.stamp>(rest.locked?165:105)){
     if(!pose)return;
-    tracker.reset();pose=null;display.reset();draw(null);return;
+    clearTracking();return;
   }
   if(!found)return;
+  if(rest.update(found,data.frame)&&display.output){
+    // Keep the entire transform fixed, including rotation and scale. Still
+    // render the held pose when a newly selected watch finishes loading.
+    display.hold(data.stamp);
+    draw(display.output);
+    return;
+  }
   const predicted=latest>data.stamp?tracker.follow(current,latest):null;
   display.observe(predicted||pose,predicted?latest:data.stamp);
   observed=latest;
@@ -59,12 +71,12 @@ function capture(){
   if(current.canvas.width!==w||current.canvas.height!==h||!watch.w){
     current.canvas.width=w;current.canvas.height=h;
     watch.resize(w,h,Math.min(video.videoWidth/w,Math.max(800,Math.min(1280,innerWidth*devicePixelRatio))/Math.max(w,h)));
-    tracker.reset();pose=null;display.reset();draw(null);
+    clearTracking();
   }
   latest=performance.now();
   current.drawImage(video,0,0,w,h);
   if(!busy)send();
-  else if(pose&&latest-pose.stamp<135&&latest>observed){
+  else if(pose&&!rest.locked&&latest-pose.stamp<135&&latest>observed){
     const predicted=tracker.follow(current,latest);
     if(predicted){display.observe(predicted,latest);observed=latest}
   }
@@ -109,7 +121,7 @@ export async function start(i){
           lastTime=video.currentTime;capture();
         }
         if(pose&&performance.now()-pose.stamp>Math.max(180,rateMs*3)){
-          tracker.reset();pose=null;display.reset();draw(null);return;
+          clearTracking();return;
         }
         const frame=display.sample(now);
         if(frame)draw(frame);

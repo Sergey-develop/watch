@@ -18,8 +18,15 @@ export class DisplayPose {
   reset(){
     this.target=this.output=null;
     this.velocity.set(0,0,0);this.rotation.identity();
-    this.interval=33;this.lastDraw=0;this.lastTick=0;
+    this.interval=33;this.lastTick=0;
     this.pending=false;
+  }
+  hold(stamp){
+    this.pending=false;
+    this.lastTick=0;
+    this.velocity.set(0,0,0);this.rotation.identity();
+    this.stamp=stamp;
+    this.target=this.output;
   }
   observe(p,stamp){
     const old=this.target;
