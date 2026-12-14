@@ -3,15 +3,103 @@ import {GLTFLoader} from './loaders/GLTFLoader.js';
 import {RoomEnvironment} from './environments/RoomEnvironment.js';
 
 const X=new T.Vector3(1,0,0);
-// The approved active thumbnails in Figma are the source for every dial.
-// Crop coordinates in pixels: left, top, right, bottom, dial centre Y.
+
+// Source coordinates in pixels on the approved photographs. Only the round
+// artwork below the crystal comes from a photo. Everything else uses the GLB.
 const catalogue=[
-  [191,58,658,779,355],[93,79,573,842,390],
-  [195,55,650,778,349],[199,58,650,780,350],
-  [83,15,528,885,368],[228,64,618,794,376],
-  [768,245,1272,1163,648],[23,0,430,614,259]
+  // cx, cy, diameter, steel, leather, stitching, dial trim
+  [426,356,328,0xb7b8b2,'#191a1c','#55a68c',0x11684f],
+  [333,374,311,0x93989f,'#19181a','#383638',0xa8b5c7],
+  [423,349,332,0xbab9b6,'#171719','#302d2d',0xcdb379],
+  [426,341,316,0xc3bfb9,'#171719','#e5ad28',0xd1a345],
+  [306,356,352,0x747a7c,'#1c3735','#a5b1a1',0x373a38],
+  [424,379,306,0x93908c,'#171618','#dbd9cd',0xb7b4af],
+  [1020,635,404,0xa29d9a,'#17151a','#14bfec',0x334c77],
+  [226,259,283,0xcecaca,'#78101b','#dc7973',0x9c0e18]
 ];
 const photoSource=i=>document.getElementById('active'+i).content.querySelector('img').getAttribute('src');
+
+// Height and albedo maps in strap coordinates, shared across the two
+// halves of the band. The buckle and the leather loops are in the GLB.
+function leatherMaps(i){
+  const [, , , ,base,thread]=catalogue[i];
+  const canvas=document.createElement('canvas'),relief=document.createElement('canvas');
+  canvas.width=relief.width=128;canvas.height=relief.height=512;
+  const g=canvas.getContext('2d'),h=relief.getContext('2d');
+  g.fillStyle=base;g.fillRect(0,0,128,512);
+  h.fillStyle='#888';h.fillRect(0,0,128,512);
+  let seed=903;
+  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  for(let y=-32;y<530;y+=64){
+    const seam=52+rand()*22;
+    for(const [x,w] of [[-5,seam+4],[seam,132-seam]]){
+      for(const pen of [g,h]){
+        pen.beginPath();pen.roundRect(x,y,w,62,7);
+        pen.strokeStyle=pen===g?'rgba(0,0,0,.26)':'#555';pen.lineWidth=2;pen.stroke();
+      }
+    }
+  }
+  for(let k=0;k<9500;k++){
+    h.fillStyle=rand()>.5?'#909090':'#777';h.fillRect(rand()*128,rand()*512,1.3,1.6);
+  }
+  for(const x of [10,118]){
+    for(const pen of [g,h]){
+      pen.beginPath();pen.moveTo(x,0);pen.lineTo(x,512);
+      pen.strokeStyle=pen===g?'#100e0e':'#333';pen.lineWidth=7;pen.stroke();
+      pen.strokeStyle=pen===g?thread:'#ddd';pen.lineWidth=4;
+      pen.setLineDash([12,4]);pen.stroke();pen.setLineDash([]);
+    }
+  }
+  const map=new T.CanvasTexture(canvas),bumpMap=new T.CanvasTexture(relief);
+  for(const tex of [map,bumpMap]){tex.wrapT=T.RepeatWrapping;tex.anisotropy=4}
+  map.colorSpace=T.SRGBColorSpace;
+  return {map,bumpMap};
+}
+
+// A continuous shallow relief lifts the time discs under the sapphire.
+// All measurements here and on the extra case parts are in millimetres.
+function dialSurface(i){
+  if(i===2)return new T.CircleGeometry(16.55,96);
+  const [offset,height,radius]=[
+    [7.95,4,6.6],[8.6,4.4,6.8],null,[8.2,3.8,6.3],
+    [8.35,3.4,5.1],[7.1,3.5,4.6],[7.4,4.8,5.4],[8.25,3,6.5]
+  ][i];
+  const shape=new T.RingGeometry(.0001,16.55,112,38);
+  const p=shape.attributes.position;
+  for(let j=0;j<p.count;j++){
+    const x=p.getX(j),y=p.getY(j);
+    const d=Math.hypot(Math.abs(x)-offset,y-height)/radius;
+    const lip=Math.exp(-((d-1)**2)*100);
+    const edge=T.MathUtils.smoothstep(16.5-Math.hypot(x,y),0,3);
+    p.setZ(j,edge*(.47*Math.max(0,1-d*d)+.18*lip));
+  }
+  shape.computeVertexNormals();
+  return shape;
+}
+
+function caseDetails(i){
+  const group=new T.Group();
+  if(i===2)return group;
+  const metal=new T.MeshStandardMaterial({color:catalogue[i][3],metalness:.87,roughness:.27});
+  const inset=new T.MeshStandardMaterial({color:0x303034,metalness:.62,roughness:.41});
+  const trim=new T.MeshStandardMaterial({color:catalogue[i][6],metalness:.64,roughness:.24});
+  function add(shape,x,y,z,material=metal){
+    const part=new T.Mesh(shape,material);part.position.set(x,y,z);group.add(part);return part;
+  }
+  add(new T.TorusGeometry(16.72,.34,10,96),0,0,31.54,trim);
+  if(i===4||i===5||i===6){
+    for(const side of [-1,1]){
+      const round=i===5;
+      const shape=round?new T.SphereGeometry(4.15,24,16):new T.ConeGeometry(4.25,i===4?10.2:6.4,24);
+      const ear=add(shape,side*(round?14.4:13.8),round?15.7:16.8,27.8);
+      ear.scale.z=round?.78:.8;ear.rotation.z=-side*.54;
+      const inner=add(shape,ear.position.x,ear.position.y,29.28,inset);
+      inner.scale.set(.73,.73,.58);inner.rotation.z=ear.rotation.z;
+    }
+  }
+  return group;
+}
+
 export class Watch {
   constructor(canvas){
     this.renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true});
@@ -57,54 +145,13 @@ export class Watch {
     this.group.add(this.shadow);
     this.solid=new T.Group();
     this.group.add(this.solid);
-    // The Figma photographs end at the sides of the wrist.
-    // Continue the band around the underside with a simple elliptical arc.
-    const band=new T.CylinderGeometry(1,1,20,96,1,true,Math.PI/2-.025,Math.PI+.05);
-    band.rotateZ(Math.PI/2);
-    this.band=new T.Mesh(band,new T.MeshStandardMaterial({roughness:.9,clippingPlanes:[this.horizon]}));
-    this.band.scale.set(1,37,22.7);
-    this.band.position.y=-1.9;
-    this.group.add(this.band);
-    // The source photos show only the dial side. Give the reverse a simple
-    // curved keeper and a buckle so the band has a visible point of rotation.
-    this.fastener=new T.Group();
-    this.fastener.position.y=-1.9;
-    this.group.add(this.fastener);
-    this.hardware=new T.MeshStandardMaterial({metalness:.86,roughness:.27,clippingPlanes:[this.horizon]});
-    this.keeper=new T.MeshStandardMaterial({roughness:.78,clippingPlanes:[this.horizon]});
-    const surface=(x,a,h)=>new T.Vector3(x,(37+h)*Math.sin(a),-(22.7+h)*Math.cos(a));
-    const bar=(path,r,material)=>{
-      const curve=new T.CatmullRomCurve3(path);
-      this.fastener.add(new T.Mesh(new T.TubeGeometry(curve,24,r,10,false),material));
-    };
-    bar([surface(-10,.15,.4),surface(-10,0,1.2),surface(-9,-.15,1.3),
-      surface(0,-.17,1.3),surface(9,-.15,1.3),surface(10,0,1.2),surface(10,.15,.4)],1,this.hardware);
-    bar([surface(-10,.15,.5),surface(0,.15,.5),surface(10,.15,.5)],.8,this.hardware);
-    bar([surface(0,.15,1),surface(0,0,1.8),surface(0,-.18,2.1)],.65,this.hardware);
-    for(const a of [.32,.58]){
-      const loop=new T.CylinderGeometry(1,1,21,10,1,true,Math.PI-a-.055,.11);
-      loop.rotateZ(Math.PI/2);
-      const keeper=new T.Mesh(loop,this.keeper);
-      keeper.scale.set(1,38.2,24.1);
-      this.fastener.add(keeper);
-    }
-    // Physical side wall behind the transparent front photo. The lowest
-    // ring intersects the wrist proxy so the case rests on the surface.
-    const section=[[0,20.9],[16,20.9],[18.9,21.6],[19.9,22.7],
-      [20,26.8],[19.65,27.15],[19.9,27.65],[19.7,28.5],[19.3,29],[0,29]];
-    const wall=new T.LatheGeometry(section.map(([r,z])=>new T.Vector2(r,z)),96);
-    wall.rotateX(Math.PI/2);
-    this.caseSide=new T.Mesh(wall,new T.MeshStandardMaterial({metalness:.78,roughness:.29}));
-    this.caseSide.position.y=-1.9;
-    this.group.add(this.caseSide);
-    this.photos=new Map();
+
+this.photos=new Map();
+    this.variants=new Map();
+    this.metals=[];
+    this.crowns=new T.Group();
+    this.crowns.scale.setScalar(1000);
     this.item=0;
-    for(const sign of [-1,1]){
-      const pin=new T.Mesh(new T.CylinderGeometry(.8,.8,21,16),
-        new T.MeshStandardMaterial({color:0xaaa9a5,metalness:.85,roughness:.3}));
-      pin.rotation.z=Math.PI/2;pin.position.set(0,22.05*sign,23.1);
-      this.solid.add(pin);
-    }
     this.preview=new T.Euler(-.19,-.32,-.12,'YXZ');
   }
   async load(){
@@ -114,109 +161,111 @@ export class Watch {
       if(!o.isMesh)return;
       const m=o.material;
       m.side=T.FrontSide;
-      if(m.name==='Gold'||m.name==='Satin')m.color.set(0xbab9b6);
-      if(m.name==='Leather'){
-        m.clippingPlanes=[this.horizon];
-        m.color.set(0x171719);
+      if(m.name==='Gold'||m.name==='Satin')this.metals.push(m);
+      // The reference strap is wider than the occlusion proxy. Fit the outer
+      // arcs to the proxy while leaving the lugs, crystal and case untouched.
+      const geo=o.geometry,p=geo.attributes.position;
+      const leather=m.name==='Leather';
+      const uv=[];
+      for(let j=0;j<p.count;j++){
+        const x=p.getX(j)*1000,y=p.getY(j)*1000,z=p.getZ(j)*1000;
+        if(leather){
+          const angle=Math.atan2((y+1.9)/40.8,z/24.8);
+          uv.push(.5+x/14.5,2*angle/Math.PI);
+          // Widen each end between the lugs and wrap it onto the spring bar.
+          const end=T.MathUtils.smoothstep(z,14,23)*(1-T.MathUtils.smoothstep(Math.abs(y),22,30));
+          p.setX(j,x*(1+.28*end)/1000);
+          p.setY(j,(y-Math.sign(y)*2.1*end)/1000);
+        }
+        if(leather||z<0){
+          const dy=y+1.9;
+          const tension=T.MathUtils.smoothstep(Math.abs(dy),23,40.8);
+          p.setY(j,p.getY(j)-dy*tension*.089/1000);
+          if(z<0)p.setZ(j,z*.93/1000);
+        }
+      }
+      if(leather){
+        geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+        this.leather=m;
+        m.clippingPlanes=[this.horizon];m.color.set(0xffffff);
+        m.roughness=.64;m.bumpScale=.000085;
       }
       if(m.name==='Crystal'){
         m.transparent=true;m.opacity=.115;m.depthWrite=false;m.roughness=.08;
+        this.crystal=m;
+        o.renderOrder=3;
       }
-      if(m.name.endsWith('Disc')){
-        // Procedural markings for the two absent JPG dial maps.
-        const x=m.name==='HourDisc'?-8.07:7.95;
-        const uv=[],a=o.geometry.attributes.position;
-        for(let i=0;i<a.count;i++)uv.push(.5+(a.getX(i)*1000-x)/12.9,.5-(a.getY(i)*1000-3.68)/12.9);
-        o.geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
-        const c=document.createElement('canvas');c.width=c.height=512;
-        const g=c.getContext('2d');
-        g.fillStyle='#efe2c4';g.fillRect(0,0,512,512);g.translate(256,256);
-        g.rotate(x<0?.94:-.95);
-        g.fillStyle='#241b17';g.textAlign='center';g.textBaseline='middle';g.font='bold 54px Georgia';
-        for(let i=0;i<12;i++){
-          g.fillText(String(x<0?i||12:i*5).padStart(x>0?2:1,'0'),0,-184);
-          g.fillRect(-3,-241,6,17);g.rotate(Math.PI/6);
+      // The opaque dial hides the reference mechanism. Skip those draws.
+      if(['Bridge','Onyx','RubyRed','HourDisc','MinuteDisc'].includes(m.name))o.visible=false;
+      if(m.name==='Gold'||m.name==='Satin'){
+        // Separate the two winding crowns from the grouped GLB surface.
+        // On animal cases a single crown sits at the six o'clock lug.
+        const index=geo.getIndex(),body=[],crowns=[];
+        for(let j=0;j<index.count;j+=3){
+          const a=index.getX(j),b=index.getX(j+1),c=index.getX(j+2);
+          const isCrown=Math.max(Math.abs(p.getX(a)),Math.abs(p.getX(b)),Math.abs(p.getX(c)))>.02004;
+          (isCrown?crowns:body).push(a,b,c);
         }
-        g.beginPath();g.arc(0,0,79,0,Math.PI*2);g.fill();
-        m.map=new T.CanvasTexture(c);m.map.flipY=false;m.map.colorSpace=T.SRGBColorSpace;
-        m.color.set(0xffffff);m.metalness=.13;
+        geo.setIndex(body);
+        const part=new T.BufferGeometry();
+        part.setAttribute('position',p);part.setAttribute('normal',geo.attributes.normal);
+        part.setIndex(crowns);
+        this.crowns.add(new T.Mesh(part,m));
       }
     });
-    // Keep the supplied case, crystal, strap and clasp. The original model
-    // lacks two dial maps. Place the matching Figma dial under the crystal.
-    const dial=new T.TextureLoader().load(photoSource(2),map=>{
-      map.colorSpace=T.SRGBColorSpace;
-      map.repeat.set(-332/850,332/850);
-      map.offset.set((423+166)/850,1-(349+166)/850);
-      face.visible=true;
-    });
-    const face=new T.Mesh(new T.CircleGeometry(16.55,96),
-      new T.MeshBasicMaterial({map:dial,toneMapped:false}));
-    face.position.z=31.35;
-    face.visible=false;
-    this.solid.add(face);
-    this.solid.add(scene);
+    for(const dir of [-1,1]){
+      const pin=new T.Mesh(new T.CylinderGeometry(.9,.9,21.5,20),this.metals[1]);
+      pin.rotation.z=Math.PI/2;
+      pin.position.set(0,21.65*dir,24.5);
+      this.solid.add(pin);
+    }
+    this.bottomCrown=new T.Mesh(new T.CylinderGeometry(3.35,3.35,2.7,32),this.metals[0]);
+    this.bottomCrown.position.set(0,-21.2,25);
+    this.solid.add(this.crowns,this.bottomCrown,scene);
     this.loaded=true;
     this.setItem(this.item);
   }
+  variant(i){
+    if(this.variants.has(i))return this.variants.get(i);
+    const [cx,cy,d]=catalogue[i];
+    const group=caseDetails(i);
+    const texture=new T.TextureLoader().load(photoSource(i),map=>{
+      const {width:w,height:h}=map.image;
+      // The video layer is mirrored. Reverse U on the dial only.
+      map.repeat.set(-d/w,d/h);
+      map.offset.set((cx+d/2)/w,1-(cy+d/2)/h);
+      map.colorSpace=T.SRGBColorSpace;
+      map.anisotropy=4;
+      face.visible=true;
+    });
+    const material=i===2?new T.MeshBasicMaterial({map:texture,toneMapped:false}):
+      new T.MeshStandardMaterial({map:texture,color:0x727272,emissiveMap:texture,
+        emissive:0xc7c7c7,metalness:.07,roughness:.64,toneMapped:false});
+    const face=new T.Mesh(dialSurface(i),material);
+    face.position.z=31.35;
+    face.visible=false;
+    group.add(face);
+    this.photos.set(i,face);
+    const variant={group,skin:leatherMaps(i)};
+    this.variants.set(i,variant);
+    return variant;
+  }
   setItem(i){
     this.item=i;
-    this.solid.visible=!!this.loaded&&i===2;
-    this.band.visible=!this.solid.visible;
-    this.fastener.visible=this.band.visible;
-    this.caseSide.visible=!this.solid.visible;
-    this.caseSide.material.color.set(i===2?0xc99a52:i===5?0x474542:0xc2bdb3);
-    this.hardware.color.copy(this.caseSide.material.color);
-    this.keeper.color.set(i===7?0x721821:i===4?0x263936:0x1d1b1b);
-    for(const m of this.photos.values())m.visible=false;
-    if(this.solid.visible)return;
-    const [l,t,r,b,cy]=catalogue[i];
-    if(!this.photos.has(i)){
-      const tex=new T.TextureLoader().load(photoSource(i),map=>{
-        const {width:w,height:h}=map.image;
-        // Compensate for the mirrored video so the dial stays readable.
-        map.repeat.set((l-r)/w,(b-t)/h);
-        map.offset.set(r/w,1-b/h);
-        map.colorSpace=T.SRGBColorSpace;
-      });
-      // Bend only the strap. Keep the centre of the watch face flat.
-      // The product photos have unequal strap lengths. Keep the centre
-      // of the dial over the same physical point for every selection.
-      const shape=new T.PlaneGeometry(46,84,1,84);
-      const a=shape.attributes.position;
-      for(let j=0;j<a.count;j++){
-        const y=a.getY(j),u=Math.abs(y),sign=Math.sign(y);
-        const wrap=Math.max(0,(u-21)/21);
-        const start=Math.asin(21/37);
-        const angle=start+wrap*(Math.PI/2-start);
-        const rim=cy-sign*21*(r-l)/46;
-        const src=u<=21?cy-y*(r-l)/46:rim+.79*wrap*((y>0?t:b)-rim);
-        shape.attributes.uv.setY(j,(b-src)/(b-t));
-        a.setY(j,sign*(u<=21?u:37*Math.sin(angle))-1.9);
-        a.setZ(j,22.7*Math.cos(angle)+(29.35-22.7*Math.cos(start))*(1-wrap)**4);
-      }
-      const photo=new T.Mesh(shape,new T.MeshBasicMaterial({
-        map:tex,transparent:true,toneMapped:false,depthWrite:false
-      }));
-      photo.renderOrder=2;
-      this.photos.set(i,photo);this.group.add(photo);
-    }
-    const face=this.photos.get(i);
-    face.visible=true;
-    // Continue the material using an interior strip of this watch's strap.
-    // Mirror each repeat at the fold so there is no abrupt texture seam.
-    const half=[.204,.20,.20,.202,.227,.232,.228,.201][i];
-    const rim=cy+21*(r-l)/46;
-    const {position,uv}=this.band.geometry.attributes;
-    for(let k=0;k<uv.count;k++){
-      const fold=Math.abs((k%97)%32-16)/16;
-      uv.setXY(k,.5+position.getX(k)*half/10,(b-rim)*(.76-.55*fold)/(b-t));
-    }
-    uv.needsUpdate=true;
-    this.band.scale.x=46*half/10;
-    this.fastener.scale.x=this.band.scale.x;
-    this.band.material.map=face.material.map;
+    if(!this.loaded)return;
+    const variant=this.variant(i);
+    if(this.active===variant)return;
+    if(this.active)this.solid.remove(this.active.group);
+    this.active=variant;
+    this.solid.add(variant.group);
+    this.crowns.visible=i!==4&&i!==5&&i!==6;
+    this.bottomCrown.visible=!this.crowns.visible;
+    for(const metal of this.metals)metal.color.set(catalogue[i][3]);
+    this.crystal.opacity=i===2?.115:.098;
+    Object.assign(this.leather,variant.skin);
+    this.leather.needsUpdate=true;
   }
+
   resize(w,h,ratio=1){
     this.renderer.setSize(Math.round(w*ratio),Math.round(h*ratio),false);
     Object.assign(this.camera,{left:0,right:w,top:h,bottom:0});
