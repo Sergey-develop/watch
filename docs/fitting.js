@@ -1,5 +1,5 @@
 import {Watch} from './render.js?e25e7771a9';
-import {Tracker} from './pose.js?d0709bb220';
+import {Tracker} from './pose.js?06c1b4dae6';
 import {DisplayPose} from './display.js?5b4f61499e';
 import {WristRest} from './rest.js?v=10';
 
@@ -9,7 +9,7 @@ const current=makeContext(),tracker=new Tracker(),display=new DisplayPose();
 const rest=new WristRest();
 const options={shift:66,size:100,mask:true,flip:false,roll:0};
 let generation=0,worker,watch,stream,pose,frameId,raf,latest=-1,busy=false,limit=448,item=0;
-let rateMs=0,observed=-1;
+let rateMs=0,observed=-1,lastContour=-1;
 let modelTask,run;
 
 function draw(p){
@@ -33,7 +33,13 @@ export function stop(){
   busy=false;latest=observed=-1;rateMs=0;clearTracking();
 }
 function clearTracking(){
+  lastContour=-1;
   pose=null;tracker.reset();rest.reset();display.reset();draw(null);
+}
+function observe(p,stamp){
+  if(stamp<observed)return;
+  display.observe(tracker.stabilize(p,stamp),stamp);
+  observed=stamp;
 }
 function send(preview=false){
   const frame=current.getImageData(0,0,current.canvas.width,current.canvas.height);
@@ -42,8 +48,7 @@ function send(preview=false){
   if(preview&&pose?.fit&&!rest.locked&&latest-pose.stamp<95){
     const early=tracker.follow({canvas:frame,frame},latest,true);
     if(early&&early.pos.distanceTo(pose.pos)>.016*pose.width){
-      display.observe(early,latest);
-      observed=latest;
+      observe(early,latest);
     }
   }
   busy=true;
@@ -58,20 +63,16 @@ function result(data){
   // directly for edge detection instead of copying it twice via a canvas.
   const found=tracker.solve(data,{canvas:data.frame,frame:data.frame},true,false);
   rateMs=rateMs?rateMs*.9+data.ms*.1:data.ms;
-  if(found)pose=found;
-  else if(!pose||data.stamp-pose.stamp>(rest.locked?165:105)){
-    if(!pose)return;
-    clearTracking();return;
-  }
   if(!found){
-    // During a brief edge-on miss, keep following only if the two forearm
-    // edges still agree. Do not refresh the timeout from extrapolated data.
-    if(!rest.locked){
-      const coast=tracker.follow({canvas:data.frame,frame:data.frame},data.stamp,true);
-      if(coast)display.observe(coast,data.stamp);
-    }
+    if(!pose)return;
+    const coast=!rest.locked&&tracker.recover({canvas:data.frame,frame:data.frame},data.stamp);
+    if(coast){
+      lastContour=data.stamp;
+      observe(coast,data.stamp);
+    }else if(data.stamp-pose.stamp>(rest.locked?165:105))clearTracking();
     return;
   }
+  pose=found;
   if(rest.update(found,data.frame)&&display.output){
     // Keep the entire transform fixed, including rotation and scale. Still
     // render the held pose when a newly selected watch finishes loading.
@@ -80,8 +81,7 @@ function result(data){
     return;
   }
   const predicted=latest>data.stamp?tracker.follow(current,latest):null;
-  display.observe(predicted||pose,predicted?latest:data.stamp);
-  observed=latest;
+  observe(predicted||pose,predicted?latest:data.stamp);
 }
 function capture(){
   if(!video.videoWidth||!video.videoHeight||video.readyState<2)return;
@@ -98,7 +98,7 @@ function capture(){
   if(!busy)send(true);
   else if(pose&&!rest.locked&&latest-pose.stamp<135&&latest>observed){
     const predicted=tracker.follow(current,latest);
-    if(predicted){display.observe(predicted,latest);observed=latest}
+    if(predicted)observe(predicted,latest);
   }
 }
 export async function start(i,notify=()=>{}){
@@ -169,7 +169,7 @@ export async function start(i,notify=()=>{}){
       if(!video.requestVideoFrameCallback&&video.currentTime!==lastTime){
         lastTime=video.currentTime;capture();
       }
-      if(pose&&performance.now()-pose.stamp>Math.max(180,rateMs*3)){
+      if(pose&&performance.now()>Math.max(pose.stamp+Math.max(180,rateMs*3),lastContour+65)){
         clearTracking();return;
       }
       const frame=display.sample(now);

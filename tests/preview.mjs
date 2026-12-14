@@ -43,6 +43,12 @@ function simulate(preview){
     view.sample(stamp+22.67);
   }
   const saved=tracker.last;
+  assert.ok(tracker.recover(ctx,saved.stamp+133)?.contour);
+  assert.equal(tracker.recover(ctx,saved.stamp+185),null);
+  frame.data=new Uint8ClampedArray(width*height*4);
+  assert.equal(tracker.recover(ctx,saved.stamp+133),null);
+  assert.equal(tracker.last,saved);
+  paint(120);
   assert.equal(locate(tracker,260,2000),null);
   assert.equal(tracker.last,saved);
   assert.ok(Math.abs(locate(tracker,120,2033).pos.x-120)<3);

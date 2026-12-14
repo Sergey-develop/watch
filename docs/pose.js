@@ -194,13 +194,75 @@ function motion(ref,tile){
 }
 
 export class Tracker {
+  // Keep the displayed band centre stable while rolling. The anchor used by
+  // the landmark solver stays independent, so scale errors don't accumulate.
+  stabilize(p,stamp){
+    const toward=V(p.right?-1:1,0,0).applyQuaternion(p.q);
+    const center=p.pos.clone().addScaledVector(toward,-.66*p.width);
+    const prev=this.bandMotion;
+    if(prev&&prev.right===p.right&&stamp>=prev.stamp&&stamp-prev.stamp<220&&center.distanceTo(prev.center)<.82*p.width){
+      const dt=clamp(stamp-prev.stamp,6,70)/1000;
+      const spin=p.q.angleTo(prev.q);
+      const turning=Math.max(prev.turning*Math.exp(-dt/.27),ramp(spin,.012,.05));
+      const delta=center.clone().sub(prev.center);
+      const move=center.clone().sub(prev.raw);
+      const axis=toward.clone().setZ(0).normalize(),side=V(axis.y,-axis.x);
+      const raw=center.clone();
+      for(const dir of [axis,side]){
+        const along=dir===axis;
+        const v=delta.dot(dir);
+        const speed=move.dot(dir)/p.width;
+        const sustained=Math.sign(speed)===Math.sign(prev.velocity.dot(dir))?Math.min(Math.abs(speed),Math.abs(prev.velocity.dot(dir))):0;
+        const free=Math.max(1-ramp(turning,.1,.56),ramp(sustained,.12,.24),ramp(Math.abs(v)/p.width,.37,.71));
+        const lim=dt*p.width*((along?1.05:1.45)+10*free);
+        const response=free>=.99?1:gain(dt,(along?12:21)+100*free);
+        const step=clamp(v*response,-lim,lim);
+        center.addScaledVector(dir,step-v);
+      }
+      this.bandMotion={center,raw,velocity:move.divideScalar(p.width),q:p.q,stamp,turning,right:p.right};
+      return {...p,pos:center.clone().addScaledVector(toward,.66*p.width)};
+    }
+    this.bandMotion={center,raw:center,velocity:V(0,0),q:p.q,stamp,turning:0,right:p.right};
+    return p;
+  }
   reset(){
+    this.bandMotion=null;
     this.last=null;this.side=null;this.history=[];
     this.roll=null;this.rate=0;this.mirrors=0;this.angularSpeed=0;
     this.thickness=1;this.calibration=null;
     this.correction=null;this.ref=null;this.spin=null;
     this.relocation=null;
     this.initialSide=null;
+    this.recentTurns=[];
+  }
+  // Only for actual detector misses, never feed a temporary pose back into
+  // calibration. A missing contour or an old observation ends recovery.
+  recover(ctx,stamp){
+    if(!this.last)return null;
+    const age=stamp-this.last.stamp;
+    if(age<=0||age>170)return null;
+    const p=this.follow(ctx,stamp,true);
+    if(!p)return null;
+    const past=this.recentTurns[0];
+    if(past&&this.last.stamp-past.stamp>=80){
+      // Use the net turn rather than amplifying a single noisy last step.
+      const step=past.q.clone().invert().multiply(this.last.q);
+      const angle=past.q.angleTo(this.last.q);
+      if(angle>.04&&angle<.95){
+        const k=Math.min(.85,age/(this.last.stamp-past.stamp),.21/angle);
+        p.q.copy(this.last.q).multiply(new Quaternion().slerp(step,k));
+      }
+    }
+    const axis=V(p.right?-1:1,0,0).applyQuaternion(p.q);
+    const center=p.pos.clone().addScaledVector(axis,-.66*p.width);
+    axis.setZ(0).normalize();
+    const tile=crop(ctx,p.pos,p.width),expected=p.width*this.ref.aspect;
+    const band=tile&&bandSection(tile,center,axis,p.width,expected);
+    if(band&&Math.abs(band.span-expected)<.24*expected&&Math.abs(band.offset)<.2*p.width){
+      p.pos.addScaledVector(V(axis.y,-axis.x),band.offset*.85);
+      p.contact*=clamp(band.span/expected,.93,1.07);
+    }
+    return p;
   }
   follow(ctx,stamp,requireContour=false){
     if(!this.last||!this.ref)return null;
@@ -407,9 +469,9 @@ export class Tracker {
       // Share the longitudinal anchor with the four metacarpal bases.
       const reach=long.dot(arm);
       const scale=prev?.width??width;
-      const extension=clamp(reach-1.48*scale*flat,-.20*scale,.12*scale);
+      const extension=clamp(reach-1.45*scale*flat,-.20*scale,.12*scale);
       const amount=ramp(arm.dot(axis),.88,.985)*fit.quality;
-      wrist.addScaledVector(arm,extension*.78*amount);
+      wrist.addScaledVector(arm,extension*.27*amount);
       midline.copy(wrist);
     }
     const raw={width,q:q.clone(),pos:wrist.clone()};
@@ -439,9 +501,9 @@ export class Tracker {
       // follow promptly once confirmed by more than one observation.
       const target=median(history.map(r=>r.width));
       const error=Math.log(target/prev.width);
-      const k=gain(dt,3.8+22*ramp(Math.abs(error),.022,.115));
+      const k=gain(dt,8+20*ramp(Math.abs(error),.022,.115));
       width=freeze||Math.abs(error)<.008?prev.width:
-        prev.width*Math.exp(k*clamp(error,-.14,.14));
+        prev.width*Math.exp(k*clamp(error,-.075,.075));
 
       const angle=prev.q.angleTo(q);
       const confirmed=prior.q.angleTo(q)<angle*.86;
@@ -502,6 +564,8 @@ export class Tracker {
     const radius=spanAtWatch&&!freeze?clamp(spanAtWatch/(width*projected),.89,1.11+.16*profile):1;
     const contact=prev?prev.contact+gain(dt,band?52:fit?32*fit.quality:5)*(radius-prev.contact):radius;
     this.ref={tile,pos:wrist.clone(),axis:arm,width,aspect:projected*contact};
+    this.recentTurns.push({stamp,q});
+    while(stamp-this.recentTurns[0].stamp>210)this.recentTurns.shift();
     return this.last={pos:wrist,width,q,right,stamp,fit:!!fit,thickness:this.thickness,contact};
   }
 }
