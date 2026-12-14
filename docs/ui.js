@@ -56,13 +56,52 @@ function scrollBar(){
   $('shade').style.opacity=Math.min(1,(1-p)*9);
 }
 page.onscroll=scrollBar;
-function moveBar(e){
-  const r=$('rail').getBoundingClientRect();
-  const t=(e.clientY-r.top-r.height*176.5/883)/(layout.panelScale*layout.range);
-  page.scrollTop=t*(page.scrollHeight-page.clientHeight);
+const rail=$('rail');
+let scrollDrag;
+function endScrollDrag(){
+  if(!scrollDrag)return;
+  const {target,id}=scrollDrag;
+  scrollDrag=null;
+  page.classList.remove('dragging');
+  if(target.hasPointerCapture(id))target.releasePointerCapture(id);
 }
-$('rail').onpointerdown=e=>{$('rail').setPointerCapture(e.pointerId);moveBar(e)};
-$('rail').onpointermove=e=>{if($('rail').hasPointerCapture(e.pointerId))moveBar(e)};
+for(const target of [page,rail]){
+  target.onpointerdown=e=>{
+    // Leave native touch scrolling and its inertia on the article intact.
+    if(!e.isPrimary||e.button!==0||scrollDrag||closing)return;
+    if(target===page&&e.pointerType!=='mouse')return;
+    const max=page.scrollHeight-page.clientHeight;
+    if(max<=0)return;
+    e.preventDefault();
+    target.setPointerCapture(e.pointerId);
+    if(target===rail){
+      const thumb=$('thumb').getBoundingClientRect();
+      if(e.clientY<thumb.top||e.clientY>thumb.bottom){
+        const offset=e.clientY-rail.getBoundingClientRect().top-thumb.height/2;
+        page.scrollTop=max*offset/(layout.range*layout.panelScale);
+      }
+    }else{
+      page.focus({preventScroll:true});
+      page.classList.add('dragging');
+    }
+    const factor=(target===page?-1:max/layout.range)/layout.panelScale;
+    scrollDrag={target,id:e.pointerId,y:e.clientY,top:page.scrollTop,factor};
+  };
+  target.onpointermove=e=>{
+    const d=scrollDrag;
+    if(!d||e.pointerId!==d.id||d.target!==target)return;
+    page.scrollTop=d.top+(e.clientY-d.y)*d.factor;
+  };
+  target.onpointerup=target.onpointercancel=target.onlostpointercapture=e=>{
+    if(scrollDrag?.id===e.pointerId&&scrollDrag.target===target)endScrollDrag();
+  };
+}
+window.addEventListener('blur',endScrollDrag);
+rail.onwheel=e=>{
+  if(e.ctrlKey)return;
+  e.preventDefault();
+  page.scrollTop+=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?page.clientHeight:1);
+};
 function details(){
   focusReturn=document.activeElement;
   showContent();
@@ -70,6 +109,7 @@ function details(){
 }
 function closeCard(immediate=false){
   if(closing&&!immediate)return;
+  endScrollDrag();
   clearTimeout(closing);
   const finish=()=>{
     closing=null;overlay.hidden=true;overlay.classList.remove('closing');roomEl.inert=false;

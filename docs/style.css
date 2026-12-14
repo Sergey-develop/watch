@@ -29,7 +29,8 @@ video:not(.playing){visibility:hidden}
 .choice{position:relative;flex:0 0 442px;height:323px;touch-action:pan-x;user-select:none}
 #details{background:#00000026;backdrop-filter:blur(6px)}
 #panel{background:#e7e7e7;overflow:hidden}
-#page{width:100%;height:100%;overflow:auto;scrollbar-width:none;overscroll-behavior:contain;touch-action:pan-y}
+#page{width:100%;height:100%;overflow:auto;scrollbar-width:none;overscroll-behavior:contain;touch-action:pan-y;cursor:grab}
+#page.dragging{cursor:grabbing;user-select:none}
 #shade{top:auto;bottom:0;width:100%;height:min(14%,171px);background:linear-gradient(transparent,#e7e7e7);pointer-events:none}
 #rail{left:849px;top:299px;width:7px;height:883px;background:#e3e0d9;border-radius:100px;touch-action:none;cursor:pointer}
 #rail::before{content:'';position:absolute;inset:0 -16px}
