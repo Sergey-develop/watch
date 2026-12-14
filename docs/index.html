@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watch Lab · Примерка часов</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"./three.module.min.js"}}</script>
+</head>
+<body>
+<header><b><i></i> Watch Lab</b><span>Виртуальная примерка</span><small>R&amp;D &nbsp; / &nbsp; 01</small></header>
+<main>
+<section>
+<div class="stage">
+  <div id="view"><canvas id="feed"></canvas><canvas id="gl"></canvas><canvas id="debug"></canvas></div>
+  <div id="status" role="status">Загрузка модели…</div>
+  <div id="drag">Вращайте модель мышью</div>
+</div>
+<div class="sub"><span id="hint">Покажите тыльную сторону кисти и часть предплечья.</span><code id="fps"></code></div>
+</section>
+<aside>
+<small>МОДЕЛЬ ЧАСОВ</small>
+<h1>Mask Gold</h1>
+<button id="start" disabled><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="6" width="14" height="12" rx="3"/><path d="M16 10l6-3v10l-6-3z"/></svg> <span>Включить камеру</span></button>
+<select id="devices" aria-label="Выбор камеры" hidden></select>
+<button id="fileBtn" disabled>Открыть фото или видео</button>
+<input type="file" id="file" accept="image/*,video/*" hidden>
+<hr>
+<div class="line"><strong>Посадка</strong><button id="reset">Сбросить</button></div>
+<label for="size">Масштаб <output></output></label>
+<input id="size" type="range" min="70" max="140" value="100">
+<label for="shift">К локтю <output></output></label>
+<input id="shift" type="range" min="0" max="90" value="36">
+<label for="roll">Наклон <output></output></label>
+<input id="roll" type="range" min="-60" max="60" value="0">
+<details open><summary>Трекинг</summary>
+<label><input id="mirror" type="checkbox" checked>Зеркальное видео</label>
+<label><input id="contour" type="checkbox" checked>Уточнение по контуру</label>
+<label><input id="mask" type="checkbox" checked>Перекрытие запястьем</label>
+<label><input id="flip" type="checkbox">Циферблат с другой стороны</label>
+<label><input id="points" type="checkbox">Показать ориентиры</label>
+<button id="save" hidden>Скачать замеры CSV</button>
+</details>
+</aside>
+</main>
+<footer>Обработка на этом компьютере. Камера и файлы остаются в браузере.</footer>
+<video id="video" muted playsinline hidden></video>
+<script src="main.js" type="module"></script>
+</body></html>

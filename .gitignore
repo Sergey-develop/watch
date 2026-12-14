@@ -1,0 +1,6 @@
+node_modules/
+*.fbx
+*.csv
+pointing_up.jpg
+.env
+.env.*
