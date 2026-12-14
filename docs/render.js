@@ -63,6 +63,29 @@ export class Watch {
     this.band.scale.set(1,37,22.7);
     this.band.position.y=-1.9;
     this.group.add(this.band);
+    // The source photos show only the dial side. Give the reverse a simple
+    // curved keeper and a buckle so the band has a visible point of rotation.
+    this.fastener=new T.Group();
+    this.fastener.position.y=-1.9;
+    this.group.add(this.fastener);
+    this.hardware=new T.MeshStandardMaterial({metalness:.86,roughness:.27,clippingPlanes:[this.horizon]});
+    this.keeper=new T.MeshStandardMaterial({roughness:.78,clippingPlanes:[this.horizon]});
+    const surface=(x,a,h)=>new T.Vector3(x,(37+h)*Math.sin(a),-(22.7+h)*Math.cos(a));
+    const bar=(path,r,material)=>{
+      const curve=new T.CatmullRomCurve3(path);
+      this.fastener.add(new T.Mesh(new T.TubeGeometry(curve,24,r,10,false),material));
+    };
+    bar([surface(-10,.15,.4),surface(-10,0,1.2),surface(-9,-.15,1.3),
+      surface(0,-.17,1.3),surface(9,-.15,1.3),surface(10,0,1.2),surface(10,.15,.4)],1,this.hardware);
+    bar([surface(-10,.15,.5),surface(0,.15,.5),surface(10,.15,.5)],.8,this.hardware);
+    bar([surface(0,.15,1),surface(0,0,1.8),surface(0,-.18,2.1)],.65,this.hardware);
+    for(const a of [.32,.58]){
+      const loop=new T.CylinderGeometry(1,1,21,10,1,true,Math.PI-a-.055,.11);
+      loop.rotateZ(Math.PI/2);
+      const keeper=new T.Mesh(loop,this.keeper);
+      keeper.scale.set(1,38.2,24.1);
+      this.fastener.add(keeper);
+    }
     // Physical side wall behind the transparent front photo. The lowest
     // ring intersects the wrist proxy so the case rests on the surface.
     const section=[[0,20.9],[16,20.9],[18.9,21.6],[19.9,22.7],
@@ -121,8 +144,11 @@ export class Watch {
     this.item=i;
     this.solid.visible=!!this.loaded&&i===2;
     this.band.visible=!this.solid.visible;
+    this.fastener.visible=this.band.visible;
     this.caseSide.visible=!this.solid.visible;
     this.caseSide.material.color.set(i===2?0xc99a52:i===5?0x474542:0xc2bdb3);
+    this.hardware.color.copy(this.caseSide.material.color);
+    this.keeper.color.set(i===7?0x721821:i===4?0x263936:0x1d1b1b);
     for(const m of this.photos.values())m.visible=false;
     if(this.solid.visible)return;
     const [file,l,t,r,b,cy]=catalogue[i];
@@ -169,6 +195,7 @@ export class Watch {
     }
     uv.needsUpdate=true;
     this.band.scale.x=46*half/10;
+    this.fastener.scale.x=this.band.scale.x;
     this.band.material.map=face.material.map;
   }
   resize(w,h,ratio=1){
@@ -191,7 +218,8 @@ export class Watch {
       g.quaternion.copy(pose.q);
       g.rotateX((options.flip?Math.PI:0)+options.roll*Math.PI/180);
       g.scale.setScalar(pose.width/71*options.size/100);
-      g.scale.z*=pose.thickness??1;
+      g.scale.y*=pose.contact??1;
+      g.scale.z*=(pose.thickness??1)*(pose.contact??1);
       if(options.mask){
         // A ray tangent to the elliptic cross-section separates the visible
         // leather from its far side. Reject the back even where a flared
@@ -203,7 +231,7 @@ export class Watch {
         this.horizon.constant=-n.dot(g.position)+1.2*g.scale.x;
       }
       // Centre the bracelet's inner ellipse, rather than the dial's origin.
-      g.translateY(1.9*g.scale.x);
+      g.translateY(1.9*g.scale.y);
     }
     this.renderer.render(this.scene,this.camera);
   }

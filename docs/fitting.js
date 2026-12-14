@@ -1,13 +1,13 @@
-import {Watch} from './render.js?v=10';
-import {Tracker} from './pose.js?v=10';
-import {DisplayPose} from './display.js?v=10';
+import {Watch} from './render.js?28ce86d3e9';
+import {Tracker} from './pose.js?76c1aa71ec';
+import {DisplayPose} from './display.js?bd57bf3f08';
 import {WristRest} from './rest.js?v=10';
 
 const video=document.getElementById('video'),room=document.getElementById('room');
 const makeContext=()=>document.createElement('canvas').getContext('2d',{alpha:false,willReadFrequently:true});
 const current=makeContext(),tracker=new Tracker(),display=new DisplayPose();
 const rest=new WristRest();
-const options={shift:36,size:100,mask:true,flip:false,roll:0};
+const options={shift:66,size:100,mask:true,flip:false,roll:0};
 let generation=0,worker,watch,stream,pose,frameId,raf,latest=-1,busy=false,limit=448,item=0;
 let rateMs=0,observed=-1;
 
@@ -52,7 +52,15 @@ function result(data){
     if(!pose)return;
     clearTracking();return;
   }
-  if(!found)return;
+  if(!found){
+    // During a brief edge-on miss, keep following only if the two forearm
+    // edges still agree. Do not refresh the timeout from extrapolated data.
+    if(!rest.locked){
+      const coast=tracker.follow({canvas:data.frame,frame:data.frame},data.stamp,true);
+      if(coast)display.observe(coast,data.stamp);
+    }
+    return;
+  }
   if(rest.update(found,data.frame)&&display.output){
     // Keep the entire transform fixed, including rotation and scale. Still
     // render the held pose when a newly selected watch finishes loading.

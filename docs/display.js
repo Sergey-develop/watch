@@ -80,11 +80,13 @@ export class DisplayPose {
     out.q.rotateTowards(this.turn,Math.min(dt*.009,blend*out.q.angleTo(this.turn)));
     out.width+=blend*(p.width-out.width);
     out.thickness=(out.thickness??1)+blend*((p.thickness??1)-(out.thickness??1));
+    out.contact=(out.contact??1)+blend*((p.contact??1)-(out.contact??1));
     out.stamp=p.stamp;
     if(age>this.interval+38&&out.pos.distanceTo(p.pos)<.035&&out.q.angleTo(p.q)<.0015&&
       Math.abs(out.width-p.width)<.035){
       this.pending=false;
       out.pos.copy(p.pos);out.q.copy(p.q);out.width=p.width;out.thickness=p.thickness??1;
+      out.contact=p.contact??1;
     }
     return out;
   }

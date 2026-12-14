@@ -13,6 +13,37 @@ const depthRatio=21.5/35.6;
 const middle=p=>p[9].clone().add(p[13]).addScaledVector(p[5],.5).addScaledVector(p[17],.5).multiplyScalar(1/3);
 const span=p=>p[17].clone().sub(p[5]).addScaledVector(p[13].clone().sub(p[9]),.6).multiplyScalar(1/1.2);
 
+// Estimate the palm plane independently of the model-space depth prediction.
+// The thumb base sits out of the plane of the metacarpals. Its projected
+// displacement relative to the index/pinky span resolves the two possible
+// directions of twist when the fingers overlap. Ignore the movable thumb tip.
+function palmRoll(p,lateral,front,length,hand,wide,real){
+  const image=wide.clone().normalize();
+  const c=image.dot(lateral),s=image.dot(front);
+  const cosWorld=real.dot(lateral),sinWorld=real.dot(front);
+  const root=p[0].clone().sub(p[1]);
+  const span=p[17].clone().sub(p[5]).dot(lateral);
+  const rootLength=root.length()/length;
+  if(rootLength<.13||rootLength>1.1){
+    const x=.65*cosWorld+.35*c,y=.65*sinWorld+.35*s;
+    return Math.hypot(x,y)<.23?null:{angle:Math.atan2(y,x),cue:0};
+  }
+  const projected=clamp(span/(.76*length),-1,1);
+  const thumb=clamp(-hand*(root.dot(lateral)-.55*span)/(.29*length),-1,1);
+  // Use world depth only as supporting evidence. It can reverse sign
+  // while all the 2D joints still describe a continuous rotation.
+  const depth=.85*s+.15*sinWorld;
+  const agree=1-ramp(Math.abs(thumb-depth),.4,1.15);
+  const weight=.22+.32*agree;
+  const cue=depth*(1-weight)+thumb*weight;
+  const edge=ramp(1-Math.abs(projected),.12,.8);
+  const direction=Math.sign(cue||s||thumb);
+  const sin=direction*Math.max(Math.abs(cue),edge*Math.sqrt(1-projected**2));
+  const cos=projected*.73+c*.27;
+  if(Math.hypot(cos,sin)<.2)return null;
+  return {angle:Math.atan2(sin,cos),cue:thumb*agree,projected};
+}
+
 // Search for paired colour edges on cross-sections proximal to landmark 0.
 // No fixed skin colour. Reject unilateral edges, sleeves and inconsistent width.
 function crop(ctx,wrist,estimate){
@@ -127,7 +158,7 @@ export class Tracker {
     this.thickness=1;this.calibration=null;
     this.correction=null;this.ref=null;this.spin=null;
   }
-  follow(ctx,stamp){
+  follow(ctx,stamp,requireContour=false){
     if(!this.last||!this.ref)return null;
     const last=this.last;
     const tile=crop(ctx,last.pos,last.width);
@@ -141,15 +172,18 @@ export class Tracker {
       const {step,ms,angle}=this.spin;
       q.multiply(new Quaternion().slerp(step,Math.min(1.35,age/ms,.15/angle)*.9));
     }
+    let matched=false;
     if(last.fit&&tile){
       const fit=edges(tile,last.pos,this.ref.axis,last.width*this.ref.aspect);
       if(fit&&fit.quality>.62){
         const side=V(this.ref.axis.y,-this.ref.axis.x);
         const offset=fit.intercept-pos.clone().sub(last.pos).dot(side);
+        matched=Math.abs(offset)<last.width*.21&&Math.abs(fit.slope)<.4;
         if(Math.abs(offset)<last.width*.21&&Math.abs(offset)>.55)
           pos.addScaledVector(side,offset*.85*fit.quality);
       }
     }
+    if(requireContour&&!matched)return null;
     return {...last,pos,q};
   }
   solve(data,ctx,refine,freeze=false){
@@ -166,24 +200,23 @@ export class Tracker {
     if(length<Math.max(14,.022*w)||wrist.x<0||wrist.y<0||wrist.x>w||wrist.y>h)return null;
     axis.normalize();
     const depth=middle(m).sub(m[0]).normalize().z;
-    const pitch=clamp(depth*.50+long.clone().normalize().z*.36,-.6,.6);
+    const pitch=clamp(depth*.32+long.clone().normalize().z*.43,-.6,.6);
     // Project the 3D knuckle span onto the transverse plane. A tiny
     // projected 2D span cannot reliably distinguish the two sides at 90°.
     const lateral=V(axis.y,-axis.x);
     const flat=Math.sqrt(1-pitch*pitch);
     const front=axis.clone().multiplyScalar(-pitch).setZ(flat);
-    const real=span(m).normalize(),image=wide.clone().normalize();
-    const cosRoll=.65*real.dot(lateral)+.35*image.dot(lateral);
-    const sinRoll=.65*real.dot(front)+.35*image.dot(front);
-    if(Math.hypot(cosRoll,sinRoll)<.23)return null;
-    let roll=Math.atan2(sinRoll,cosRoll);
+    if(this.last&&(stamp-this.last.stamp>300||this.w!==w||this.h!==h||
+       this.last.pos.distanceTo(wrist)>this.last.width*1.6))this.reset();
+    const palm=palmRoll(p,lateral,front,length,(this.side||side.categoryName)==='Right'?1:-1,wide,span(m).normalize());
+    if(!palm)return null;
+    let roll=palm.angle;
     const rawSin=Math.sin(roll);
     const along=length/Math.sqrt(1-pitch*pitch)*.76;
     const across=breadth/Math.max(.45,Math.sqrt(1-rawSin*rawSin))*1.02;
     let width=along+(clamp(across,.68*along,1.35*along)-along)*.58*(1-rawSin*rawSin);
     if(!Number.isFinite(width)||width<14||width>.65*Math.max(w,h))return null;
-    if(!this.last||stamp-this.last.stamp>300||this.last.pos.distanceTo(wrist)>width*1.45||
-       this.w!==w||this.h!==h)this.reset();
+    if(!this.last)this.reset();
     this.w=w;this.h=h;
     // A continuous wrist cannot switch hands during pronation. Reacquire
     // handedness on loss, a different wrist location or camera reset.
@@ -198,7 +231,8 @@ export class Tracker {
       this.mirrors=mirrored?this.mirrors+1:0;
       // Even small rotations can get two inverted depth estimates. Allow
       // a sustained change near face-on to correct the initial branch.
-      if(mirrored&&(Math.abs(rawSin)>.60||this.mirrors<=2))
+      const supported=Math.sign(palm.cue)===Math.sign(rawSin)&&Math.abs(palm.cue)>.28;
+      if(mirrored&&(Math.abs(rawSin)>.60||this.mirrors<=2)&&!(supported&&this.mirrors>=2))
         roll=-roll;
       // Depth is noisy around flat poses. Ramp up angular speed there
       // instead of snapping to the opposite tilt after a sign change.
@@ -208,20 +242,43 @@ export class Tracker {
       roll=wrap(this.roll+step);
       this.rate+=gain(dt,20)*(step/dt-this.rate);
     }
-    this.roll=roll;
-    const dz=Math.sin(roll),cos=Math.cos(roll);
+    let dz=Math.sin(roll),cos=Math.cos(roll);
     let aspect=Math.hypot(cos,depthRatio*this.thickness*dz);
     const tile=crop(ctx,wrist,width);
     // Start the section search on the last forearm, independent of wrist flexion.
     const priorAxis=this.ref?.axis;
     const scan=priorAxis&&priorAxis.dot(axis)>.78?priorAxis.clone().lerp(axis,.15).normalize():axis;
-    const fit=refine&&tile?edges(tile,wrist,scan,width*aspect):null;
+    let fit=refine&&tile?edges(tile,wrist,scan,width*aspect):null;
+    if(!fit&&prev?.fit&&refine&&tile){
+      // Reacquire both contours around their last measured centre when the
+      // detector's wrist landmark slides with the visible side of the palm.
+      const shift=V(scan.y,-scan.x).dot(prev.pos.clone().sub(wrist));
+      if(Math.abs(shift)<.45*prev.width){
+        const probe=wrist.clone().addScaledVector(V(scan.y,-scan.x),shift);
+        fit=edges(tile,probe,scan,prev.width*this.ref.aspect);
+        if(fit)fit.intercept+=shift;
+      }
+    }
     const acrossScan=V(scan.y,-scan.x),arm=axis.clone();
     let midline;
     // Keep an estimate in palm-relative units across brief contour dropouts.
     // A missed edge must not instantly resize or reorient the bracelet.
     if(!refine)this.correction=null;
     if(fit){
+      if(palm.projected!=null&&prev&&this.calibration){
+        // An independent observation of absolute twist from the narrowing
+        // silhouette. It can correct a late depth reversal, never its sign.
+        const natural=prev.width*.72+along*this.calibration*.28;
+        const ratio=fit.width/natural;
+        const minor=depthRatio*this.thickness;
+        const sinEdge=Math.sqrt(clamp((1-ratio*ratio)/(1-minor*minor),0,1));
+        const angle=Math.asin(sinEdge);
+        const candidate=Math.sign(dz)*(cos<0?Math.PI-angle:angle);
+        const k=.48*fit.quality*ramp(1-ratio,.025,.14)*ramp(Math.abs(cos),.12,.53);
+        roll+=k*clamp(candidate-roll,-.45,.45);
+        dz=Math.sin(roll);cos=Math.cos(roll);
+        aspect=Math.hypot(cos,depthRatio*this.thickness*dz);
+      }
       // Calibrate width with the back or palm facing the camera. Near the
       // edge the same measurement describes thickness, not a larger dial.
       const frontal=1-ramp(Math.abs(dz),.28,.65);
@@ -263,6 +320,7 @@ export class Tracker {
       arm.addScaledVector(lateral,-c.slope*.86*weight).normalize();
       width*=1+.88*(c.ratio-1)*weight;
     }
+    this.roll=roll;
     // Apply the hand's roll around the fitted forearm, not the bent palm.
     const direction=arm.clone().multiplyScalar(flat).setZ(pitch);
     const armSide=V(arm.y,-arm.x);
@@ -273,6 +331,16 @@ export class Tracker {
     const y=normal.clone().cross(x).normalize();
     const z=x.clone().cross(y).normalize();
     const q=new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x,y,z));
+    if(palm.projected!=null&&fit&&!freeze){
+      // The wrist landmark drifts towards the knuckles on the palm side.
+      // Share the longitudinal anchor with the four metacarpal bases.
+      const reach=long.dot(arm);
+      const scale=prev?.width??width;
+      const extension=clamp(reach-1.48*scale*flat,-.20*scale,.12*scale);
+      const amount=ramp(arm.dot(axis),.88,.985)*fit.quality;
+      wrist.addScaledVector(arm,extension*.78*amount);
+      midline.copy(wrist);
+    }
     const raw={width,q:q.clone(),pos:wrist.clone()};
     this.history.push(raw);
     if(this.history.length>3)this.history.shift();
@@ -308,7 +376,7 @@ export class Tracker {
       const confirmed=prior.q.angleTo(q)<angle*.86;
       const turning=confirmed&&angle>.04;
       const turn=gain(dt,5+26*ramp(angle,.055,.28)+(turning?32*ramp(angle,.022,.13):0));
-      const maxStep=Math.min(9,this.angularSpeed+.6+14*dt)*dt;
+      const maxStep=Math.min(4.6,this.angularSpeed+.6+14*dt)*dt;
       const blend=angle<.012?0:Math.min(turn,maxStep/angle,!confirmed&&angle>.20?.08:1);
       q.slerp(prev.q,1-blend);
       const step=prev.q.clone().invert().multiply(q);
@@ -330,7 +398,14 @@ export class Tracker {
           wrist.addScaledVector(arm,alongError*.54*fit.quality*ramp(angle,.045,.095));
       }
     }
-    this.ref={tile,pos:wrist.clone(),axis:arm,width,aspect};
-    return this.last={pos:wrist,width,q,right,stamp,fit:!!fit,thickness:this.thickness};
+    // Fit the band to the observed cross-section after rotation filtering.
+    // Otherwise the depth mask can be a few frames wider than the real arm.
+    const bandCos=V(0,1).applyQuaternion(q).dot(armSide);
+    const bandSin=V(0,0,1).applyQuaternion(q).dot(armSide);
+    const projected=Math.hypot(bandCos,bandSin*depthRatio*this.thickness);
+    const radius=fit&&!freeze?clamp(fit.width/(width*projected),.89,1.11):1;
+    const contact=prev?prev.contact+gain(dt,fit?32*fit.quality:5)*(radius-prev.contact):radius;
+    this.ref={tile,pos:wrist.clone(),axis:arm,width,aspect:projected*contact};
+    return this.last={pos:wrist,width,q,right,stamp,fit:!!fit,thickness:this.thickness,contact};
   }
 }
