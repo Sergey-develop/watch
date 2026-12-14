@@ -50,6 +50,7 @@ function layoutRoom(w,h){
   const badgeEl=document.getElementById('badge');
   box(badgeEl,mid-200*badge+30*max(0,(base-.8)*5),max(6,by),400*badge,156*badge);
   badgeEl.style.borderRadius=40*badge+'px';
+  document.getElementById('load-state').style.top=snap(max(6,by)+156*badge+min(18,h*.018))+'px';
   box(badgeEl.firstElementChild,75*badge,43*badge,250*badge,70.561615*badge,false);
   control('home',edge,top,controls);
   control('spec',w-edge-362*controls,top,controls);

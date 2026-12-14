@@ -11,6 +11,52 @@ window.addEventListener('pointerdown',()=>keyboard=false,true);
 const animate=()=>!reduced.matches&&!keyboard;
 const roomEl=$('room');
 for(const name of ['badge','home','spec'])roomEl.insertBefore($(name),gallery);
+const notice=document.createElement('div');
+notice.id='load-state';
+notice.hidden=true;
+notice.innerHTML='<span role="status" aria-live="polite" aria-atomic="true"></span><button hidden>Повторить</button>';
+roomEl.append(notice);
+const [message,retry]=notice.children;
+const progress={
+  boot:'Загружаем примерочную…',camera:'Подключаем камеру…',
+  model:'Загружаем часы…',detector:'Настраиваем распознавание руки…',ready:'Примерочная готова'
+};
+const errors={
+  denied:'Разрешите доступ к камере в настройках',
+  camera:'Камера недоступна. Проверьте подключение',
+  model:'Не удалось загрузить часы',detector:'Не удалось запустить распознавание руки',
+  boot:'Не удалось загрузить примерочную',insecure:'Откройте примерочную по HTTPS или из приложения'
+};
+let noticeTimer,slowTimer,switchTimer,started=false;
+function cameraStatus(stage,reason){
+  // Avoid flashing the notice when switching between cached dials.
+  clearTimeout(switchTimer);
+  if(started&&stage==='model'){
+    switchTimer=setTimeout(()=>showStatus(stage),220);
+    return;
+  }
+  if(stage==='ready'){
+    if(started&&notice.dataset.stage!=='model')return;
+    started=true;
+  }
+  showStatus(stage,reason);
+}
+function showStatus(stage,reason){
+  if(stage===notice.dataset.stage&&stage!=='error')return;
+  clearTimeout(noticeTimer);clearTimeout(slowTimer);
+  notice.dataset.stage=stage;
+  notice.hidden=!stage;
+  const error=stage==='error';
+  retry.hidden=!error||reason==='insecure';
+  message.textContent=error?errors[reason]:progress[stage]||'';
+  if(!stage||error)return;
+  if(stage==='ready'){
+    noticeTimer=setTimeout(()=>showStatus(''),3000);
+    return;
+  }
+  if(stage==='camera')noticeTimer=setTimeout(()=>{message.textContent='Разрешите доступ к камере'},2500);
+  slowTimer=setTimeout(()=>{retry.hidden=false},20000);
+}
 function positionChoices(smooth){
   const item=buttons.find(b=>+b.dataset.i===selected);
   const width=gallery.clientWidth;
@@ -127,19 +173,33 @@ function closeCard(immediate=false){
 }
 function home(){
   session++;camera?.stop();
+  clearTimeout(switchTimer);
+  showStatus('');
   if(!overlay.hidden)closeCard(true);
   $('room').hidden=true;$('landing').hidden=false;document.body.classList.remove('live');
   select(null);$('start').focus({preventScroll:true});
 }
-$('start').onclick=async()=>{
+async function connect(){
   const token=++session;
+  started=false;
+  clearTimeout(switchTimer);
+  camera?.stop();
+  showStatus('boot');
+  if(location.protocol==='file:'||!navigator.mediaDevices?.getUserMedia)return showStatus('error','insecure');
+  try{
+    camera=await import('./fitting.js?3c05f1ebbc');
+    if(session===token)await camera.start(selected??0,(stage,reason)=>{
+      if(token===session)cameraStatus(stage,reason);
+    });
+  }catch(error){
+    if(session===token)showStatus('error','boot');
+  }
+}
+retry.onclick=connect;
+$('start').onclick=()=>{
   $('landing').hidden=true;$('room').hidden=false;document.body.classList.add('live');
   positionChoices(false);
-  if(location.protocol==='file:'||!navigator.mediaDevices)return;
-  try{
-    camera=await import('./fitting.js?f2f5f7d323');
-    if(session===token)await camera.start(selected??0);
-  }catch(error){console.warn('Примерочная открыта без видеопотока.',error.name)}
+  connect();
 };
 $('home').onclick=home;$('spec').onclick=details;$('dismiss').onclick=()=>closeCard();
 overlay.onclick=e=>{if(e.target===overlay)closeCard()};

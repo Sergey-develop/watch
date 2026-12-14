@@ -1,4 +1,4 @@
-import {Watch} from './render.js?81d65c0847';
+import {Watch} from './render.js?4833d6a405';
 import {Tracker} from './pose.js?76c1aa71ec';
 import {DisplayPose} from './display.js?bd57bf3f08';
 import {WristRest} from './rest.js?v=10';
@@ -10,18 +10,20 @@ const rest=new WristRest();
 const options={shift:66,size:100,mask:true,flip:false,roll:0};
 let generation=0,worker,watch,stream,pose,frameId,raf,latest=-1,busy=false,limit=448,item=0;
 let rateMs=0,observed=-1;
+let modelTask,run;
 
 function draw(p){
+  if(p&&!run?.ready)return;
   room.classList.toggle('tracking',!!p);
   if(watch?.w)watch.draw(p,options);
 }
 export function select(i){
   item=i;
-  watch?.setItem(i);
-  if(pose)draw(display.output||pose);
+  if(run)run.choose();
 }
 export function stop(){
   generation++;
+  run=null;
   if(frameId!==undefined)video.cancelVideoFrameCallback(frameId);
   cancelAnimationFrame(raf);
   worker?.terminate();
@@ -89,66 +91,118 @@ function capture(){
     if(predicted){display.observe(predicted,latest);observed=latest}
   }
 }
-export async function start(i){
+export async function start(i,notify=()=>{}){
   stop();
   item=i;
   const id=generation;
-  function failed(e){
-    if(id===generation){console.warn('Примерка недоступна',e.message);stop()}
+  let playing=false,detector=false,firstResult=false,dialReady=false,choice=0;
+  const state=run={ready:false,choose};
+  function failed(e,stage='detector'){
+    if(id!==generation)return;
+    console.warn('Примерка недоступна',e.message);
+    stop();
+    notify('error',e.name==='NotAllowedError'?'denied':stage);
+  }
+  function update(){
+    if(id!==generation||state.ready)return;
+    if(!playing)return notify('camera');
+    if(!dialReady)return notify('model');
+    if(!firstResult)return notify('detector');
+    // Warm up the shaders on a real model even if no hand is in view.
+    // Clear the preview before the browser composites the video.
+    watch.draw(null,options,true);
+    watch.draw(null,options);
+    watch.active.warmed=true;
+    state.ready=true;
+    if(pose)draw(display.output||pose);
+    notify('ready');
+  }
+  function choose(){
+    if(id!==generation||!watch?.loaded)return;
+    const currentChoice=++choice;
+    try{
+      watch.setItem(item);
+      if(watch.active.warmed){
+        dialReady=true;
+        if(state.ready){if(pose)draw(display.output||pose)}
+        else update();
+        return;
+      }
+      dialReady=state.ready=false;
+      draw(null);
+      update();
+      watch.active.ready.then(ok=>{
+        if(id!==generation||currentChoice!==choice)return;
+        if(!ok)throw Error('Циферблат недоступен');
+        dialReady=true;
+        update();
+      }).catch(e=>failed(e,'model'));
+    }catch(e){failed(e,'model')}
+  }
+  function startFrames(){
+    if(!playing||!detector||id!==generation)return;
+    if(video.requestVideoFrameCallback)frameId=video.requestVideoFrameCallback(nextVideo);
+    raf=requestAnimationFrame(present);
+  }
+  let lastTime=-1;
+  function nextVideo(){
+    if(id!==generation)return;
+    try{
+      frameId=video.requestVideoFrameCallback(nextVideo);
+      capture();
+    }catch(e){failed(e)}
+  }
+  function present(now){
+    if(id!==generation)return;
+    try{
+      raf=requestAnimationFrame(present);
+      if(!video.requestVideoFrameCallback&&video.currentTime!==lastTime){
+        lastTime=video.currentTime;capture();
+      }
+      if(pose&&performance.now()-pose.stamp>Math.max(180,rateMs*3)){
+        clearTracking();return;
+      }
+      const frame=display.sample(now);
+      if(frame)draw(frame);
+    }catch(e){failed(e)}
   }
   try{
-    const media=await navigator.mediaDevices.getUserMedia({video:{
+    notify('camera');
+    const request=navigator.mediaDevices.getUserMedia({video:{
       width:{ideal:1280},height:{ideal:720},frameRate:{ideal:60},
       advanced:[{frameRate:{min:50},width:{min:640},height:{min:360}}]
     },audio:false});
-    if(id!==generation){media.getTracks().forEach(t=>t.stop());return}
-    stream=media;
-    media.getVideoTracks()[0].onended=()=>failed(Error('Камера отключена'));
-    video.srcObject=media;
-    await video.play();
-    if(id!==generation)return;
-    video.classList.add('playing');
-    if(!watch){
-      watch=new Watch(document.getElementById('gl'));
-      watch.load().catch(e=>console.warn(e.message));
-    }
-    watch.setItem(item);
-    let lastTime=-1;
-    function nextVideo(){
+    // Fetch both models while the browser is asking for camera permission.
+    request.then(async media=>{
+      if(id!==generation){media.getTracks().forEach(t=>t.stop());return}
+      stream=media;
+      media.getVideoTracks()[0].onended=()=>failed(Error('Камера отключена'),'camera');
+      video.srcObject=media;
+      await video.play();
       if(id!==generation)return;
-      try{
-        frameId=video.requestVideoFrameCallback(nextVideo);
-        capture();
-      }catch(e){failed(e)}
-    }
-    function present(now){
-      if(id!==generation)return;
-      try{
-        raf=requestAnimationFrame(present);
-        if(!video.requestVideoFrameCallback&&video.currentTime!==lastTime){
-          lastTime=video.currentTime;capture();
-        }
-        if(pose&&performance.now()-pose.stamp>Math.max(180,rateMs*3)){
-          clearTracking();return;
-        }
-        const frame=display.sample(now);
-        if(frame)draw(frame);
-      }catch(e){failed(e)}
-    }
+      video.classList.add('playing');
+      playing=true;update();startFrames();
+    }).catch(e=>failed(e,'camera'));
     worker=new Worker('./detect.js');
-    worker.onerror=failed;
+    worker.onerror=e=>failed(e);
     worker.onmessage=({data})=>{
       if(id!==generation)return;
       try{
         if(data.error)throw Error(data.error);
         if(data.ready){
           limit=data.delegate==='GPU'?512:416;
-          if(video.requestVideoFrameCallback)frameId=video.requestVideoFrameCallback(nextVideo);
-          raf=requestAnimationFrame(present);
+          detector=true;
+          startFrames();
+        }else{
+          result(data);
+          if(!firstResult){firstResult=true;update()}
         }
-        else result(data);
       }catch(e){failed(e)}
     };
     worker.postMessage({});
-  }catch(e){failed(e)}
+    watch??=new Watch(document.getElementById('gl'));
+    watch.setItem(item);
+    modelTask??=watch.load().catch(e=>{modelTask=null;throw e});
+    modelTask.then(choose).catch(e=>failed(e,'model'));
+  }catch(e){failed(e,'model')}
 }

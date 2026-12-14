@@ -229,6 +229,8 @@ this.photos=new Map();
     if(this.variants.has(i))return this.variants.get(i);
     const [cx,cy,d]=catalogue[i];
     const group=caseDetails(i);
+    let finish;
+    const ready=new Promise(resolve=>{finish=resolve});
     const texture=new T.TextureLoader().load(photoSource(i),map=>{
       const {width:w,height:h}=map.image;
       // The video layer is mirrored. Reverse U on the dial only.
@@ -237,6 +239,11 @@ this.photos=new Map();
       map.colorSpace=T.SRGBColorSpace;
       map.anisotropy=4;
       face.visible=true;
+      finish(true);
+    },undefined,()=>{
+      this.variants.delete(i);
+      this.photos.delete(i);
+      finish(false);
     });
     const material=i===2?new T.MeshBasicMaterial({map:texture,toneMapped:false}):
       new T.MeshStandardMaterial({map:texture,color:0x727272,emissiveMap:texture,
@@ -246,7 +253,7 @@ this.photos=new Map();
     face.visible=false;
     group.add(face);
     this.photos.set(i,face);
-    const variant={group,skin:leatherMaps(i)};
+    const variant={group,skin:leatherMaps(i),ready};
     this.variants.set(i,variant);
     return variant;
   }
