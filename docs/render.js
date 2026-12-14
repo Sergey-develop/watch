@@ -3,6 +3,13 @@ import {GLTFLoader} from './loaders/GLTFLoader.js';
 import {RoomEnvironment} from './environments/RoomEnvironment.js';
 
 const X=new T.Vector3(1,0,0);
+// Original transparent catalogue photos, in source pixels: file, left, top, right, bottom.
+const catalogue=[
+  ['9c4bc3a4f4',191,58,658,779],['e0a00371df',93,79,573,842],
+  ['e8d45e1a3f',195,55,650,778],['e8189ba327',199,58,650,780],
+  ['ea87ac9bd5',83,15,528,885],['c50d50f029',228,64,618,794],
+  ['6f0934ddbf',768,245,1272,1163],['cd4ad3f4e6',175,57,674,806]
+];
 export class Watch {
   constructor(canvas){
     this.renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true});
@@ -43,11 +50,22 @@ export class Watch {
     this.shadow.scale.copy(this.occluder.scale).multiplyScalar(1.002);
     this.shadow.position.copy(this.occluder.position);
     this.group.add(this.shadow);
+    this.solid=new T.Group();
+    this.group.add(this.solid);
+    // The Figma photographs end at the sides of the wrist.
+    // Continue the band around the underside with a simple elliptical arc.
+    const band=new T.CylinderGeometry(1,1,20,64,1,true,1.22,2*Math.PI-2.44);
+    band.rotateZ(Math.PI/2);
+    this.band=new T.Mesh(band,new T.MeshStandardMaterial({roughness:.8,side:T.DoubleSide}));
+    this.band.scale.set(1,37,22.7);
+    this.band.position.y=-1.9;
+    this.group.add(this.band);
+    this.photos=new Map();
     for(const sign of [-1,1]){
       const pin=new T.Mesh(new T.CylinderGeometry(.8,.8,21,16),
         new T.MeshStandardMaterial({color:0xb88642,metalness:.85,roughness:.3}));
       pin.rotation.z=Math.PI/2;pin.position.set(0,22.05*sign,23.1);
-      this.group.add(pin);
+      this.solid.add(pin);
     }
     this.preview=new T.Euler(-.19,-.32,-.12,'YXZ');
   }
@@ -81,7 +99,42 @@ export class Watch {
         m.color.set(0xffffff);m.metalness=.13;
       }
     });
-    this.group.add(scene);
+    this.solid.add(scene);
+    this.loaded=true;
+    this.setItem(this.item);
+  }
+  setItem(i){
+    this.item=i;
+    this.solid.visible=!!this.loaded&&i===2;
+    this.band.visible=!this.solid.visible;
+    this.band.material.color.set(i===7?0x882128:0x272526);
+    for(const m of this.photos.values())m.visible=false;
+    if(this.solid.visible)return;
+    if(!this.photos.has(i)){
+      const [file,l,t,r,b]=catalogue[i];
+      const tex=new T.TextureLoader().load('./assets/'+file+'.png',map=>{
+        const {width:w,height:h}=map.image;
+        // Compensate for the mirrored video so the dial stays readable.
+        map.repeat.set((l-r)/w,(b-t)/h);
+        map.offset.set(r/w,1-b/h);
+        map.colorSpace=T.SRGBColorSpace;
+      });
+      // Bend only the strap. Keep the centre of the watch face flat.
+      const shape=new T.PlaneGeometry(46,46*(b-t)/(r-l),1,64);
+      const a=shape.attributes.position;
+      for(let j=0;j<a.count;j++){
+        const y=a.getY(j),u=Math.abs(y);
+        const angle=Math.min(1.63,Math.max(0,u-17)/17);
+        a.setY(j,Math.sign(y)*(Math.min(17,u)+20*Math.sin(angle))-1.9);
+        a.setZ(j,1+24*Math.cos(angle));
+      }
+      const photo=new T.Mesh(shape,new T.MeshBasicMaterial({
+        map:tex,transparent:true,toneMapped:false,depthWrite:false
+      }));
+      photo.renderOrder=2;
+      this.photos.set(i,photo);this.group.add(photo);
+    }
+    this.photos.get(i).visible=true;
   }
   resize(w,h,ratio=1){
     this.renderer.setSize(Math.round(w*ratio),Math.round(h*ratio),false);

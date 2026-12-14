@@ -2,7 +2,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.join(__dirname, 'docs');
-const mime = {'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript',
+const mime = {'.png':'image/png','.woff2':'font/woff2','.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript',
   '.mjs':'text/javascript','.wasm':'application/wasm','.glb':'model/gltf-binary'};
 let port = 8741;
 const server = http.createServer((req,res)=>{
@@ -37,3 +37,4 @@ server.on('listening',()=>{
   child.unref();
 });
 server.listen(port,'127.0.0.1');
+

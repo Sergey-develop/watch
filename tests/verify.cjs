@@ -20,7 +20,7 @@ async function main(){
     const errors=[];
     p.on('pageerror',e=>errors.push(e.message));
     await p.route('**/fixture.jpg',route=>route.fulfill({path:fixture}));
-    await p.goto(url);
+    await p.goto(url+'lab.html');
     const normals=await p.evaluate(async()=>{
       const {Tracker}=await import('./pose.js');
       const ctx=document.createElement('canvas').getContext('2d');

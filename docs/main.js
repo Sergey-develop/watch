@@ -1,4 +1,4 @@
-import {Watch} from './render.js?v=2';
+import {Watch} from './lab-render.js';
 import {Tracker} from './pose.js?v=2';
 
 const $=id=>document.getElementById(id);
