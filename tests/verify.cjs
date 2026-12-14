@@ -53,11 +53,11 @@ async function main(){
     console.log('Chrome test card via getUserMedia OK');
     await p.setInputFiles('#file',fixture);
     await tracked();await start();
-    await p.evaluate(async()=>{
+    await p.evaluate(async rate=>{
       const canvas=document.createElement('canvas');canvas.width=1280;canvas.height=720;
       const c=canvas.getContext('2d'),img=new Image();img.src='/fixture.jpg';await img.decode();
       window.change=[0,0,1];
-      window.sample=canvas.captureStream(30);
+      window.sample=canvas.captureStream(rate);
       navigator.mediaDevices.getUserMedia=async()=>window.sample;
       navigator.mediaDevices.enumerateDevices=async()=>[];
       setInterval(()=>{
@@ -65,8 +65,8 @@ async function main(){
         c.fillStyle='#ccc';c.fillRect(0,0,1280,720);
         c.save();c.translate(640+dx,360);c.rotate(angle);c.scale(1.38*zoom,1.38*zoom);
         c.drawImage(img,-img.width/2,-img.height/2);c.restore();
-      },1000/30);
-    });
+      },1000/rate);
+    },process.argv.includes('--60')?60:30);
     await p.check('#flip');
     await start();await tracked();
     const read=async()=>{
@@ -75,6 +75,7 @@ async function main(){
       return require('fs').readFileSync(file,'utf8').trim().split(/\r?\n/).slice(1).map(s=>s.split(',').map(Number));
     };
     await p.waitForTimeout(6000);
+    console.log(await p.innerText('#fps'));
     const rows=await read(),stable=rows.filter(a=>a[0]>rows[0][0]+1000);
     const ok=stable.filter(a=>a[3]);
     assert.ok(ok.length>10);
@@ -92,6 +93,15 @@ async function main(){
     const delta=rotation(moved.at(-1))-rotation(ok.at(-1));
     console.log({dx,zoom,deg:Math.atan2(Math.sin(delta),Math.cos(delta))*180/Math.PI});
     assert.ok(dx>55&&zoom>1.015&&Math.abs(Math.sin(delta))>.07);
+    await p.check('#freeze');
+    await p.evaluate(()=>window.change=[140,.23,.96]);
+    await p.waitForTimeout(900);
+    const locked=(await read()).slice(-8).map(a=>a[8]);
+    assert.ok(locked[0]>0 && locked.every(v=>v===locked[0]));
+    await p.uncheck('#freeze');
+    await p.waitForTimeout(900);
+    assert.ok((await read()).at(-1)[8]<locked[0]*.94);
+    console.log('Scale lock and automatic zoom OK');
     await p.evaluate(()=>window.change=[2000,0,1]);await lost();
     await p.evaluate(()=>window.change=[0,0,1]);await tracked();
     await start();

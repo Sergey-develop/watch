@@ -83,8 +83,8 @@ export class Watch {
     });
     this.group.add(scene);
   }
-  resize(w,h){
-    this.renderer.setSize(w,h,false);
+  resize(w,h,ratio=1){
+    this.renderer.setSize(Math.round(w*ratio),Math.round(h*ratio),false);
     Object.assign(this.camera,{left:0,right:w,top:h,bottom:0});
     this.camera.updateProjectionMatrix();this.w=w;this.h=h;
   }

@@ -1,21 +1,31 @@
 import {Vector3,Matrix4,Quaternion} from 'three';
 const V=(x,y,z=0)=>new Vector3(x,y,z);
 const clamp=(v,lo,hi)=>Math.min(Math.max(v,lo),hi);
-const median=a=>a.sort((x,y)=>x-y)[Math.floor(a.length/2)];
+function median(a){
+  if(!a.length)return 0;
+  a.sort((x,y)=>x-y);
+  return (a[(a.length-1)>>1]+a[a.length>>1])*.5;
+}
+const gain=(dt,rate)=>1-Math.exp(-dt*rate);
+const ramp=(n,a,b)=>clamp((n-a)/(b-a),0,1);
 const middle=p=>p[9].clone().add(p[13]).addScaledVector(p[5],.5).addScaledVector(p[17],.5).multiplyScalar(1/3);
 const span=p=>p[17].clone().sub(p[5]).addScaledVector(p[13].clone().sub(p[9]),.6).multiplyScalar(1/1.2);
 
 // Search for paired colour edges on cross-sections proximal to landmark 0.
 // No fixed skin colour. Reject unilateral edges, sleeves and inconsistent width.
-function edges(ctx,wrist,forward,estimate){
+function crop(ctx,wrist,estimate){
   const {width:w,height:h}=ctx.canvas;
   const r=Math.ceil(1.3*estimate), x=Math.max(0,Math.floor(wrist.x-r)), y=Math.max(0,Math.floor(h-wrist.y-r));
   const W=Math.min(w-x,2*r), H=Math.min(h-y,2*r);
   if(W<=0||H<=0)return null;
-  const pixels=ctx.getImageData(x,y,W,H).data;
+  return {x,y,W,H,h,pixels:ctx.getImageData(x,y,W,H).data};
+}
+
+function edges(tile,wrist,forward,estimate){
+  const {pixels,x,y,W,H,h}=tile;
   const across=V(forward.y,-forward.x);
   const hits=[];
-  for(const dist of [.11,.24,.37,.50,.63,.76]){
+  for(const dist of [.12,.21,.30,.39,.48,.57,.66,.75,.84]){
     const center=wrist.clone().addScaledVector(forward,-dist*estimate);
     function sample(s){
       const i=Math.round(center.x+s*across.x-x), j=Math.round(h-center.y-s*across.y-y);
@@ -23,7 +33,7 @@ function edges(ctx,wrist,forward,estimate){
     }
     function find(sign){
       let best=19,result=null;
-      const step=Math.max(1,estimate*.018);
+      const step=Math.max(1,estimate*.011);
       for(let d=estimate*.22;d<estimate*.83;d+=step){
         const a=sample(sign*(d-step*1.6)),b=sample(sign*(d+step*1.6));
         if(a<0||b<0)continue;
@@ -38,22 +48,83 @@ function edges(ctx,wrist,forward,estimate){
     if(l&&rr&&l+rr>.66*estimate&&l+rr<1.38*estimate)
       hits.push({dist,offset:(rr-l)/2,width:rr+l});
   }
-  if(hits.length<3)return null;
+  if(hits.length<4)return null;
   const width=median(hits.map(a=>a.width));
   const good=hits.filter(a=>Math.abs(a.width-width)<.12*estimate);
-  if(good.length<3)return null;
+  if(good.length<4)return null;
   const slopes=[];
   for(const a of good)for(const b of good)if(a.dist-b.dist>.2)
     slopes.push((a.offset-b.offset)/(estimate*(a.dist-b.dist)));
   const slope=clamp(median(slopes)||0,-.46,.46);
   const intercept=median(good.map(a=>a.offset-slope*estimate*a.dist));
-  if(good.filter(a=>Math.abs(a.offset-intercept-slope*estimate*a.dist)<.065*estimate).length<3)return null;
-  return {width,across,slope,intercept};
+  const valid=good.filter(a=>Math.abs(a.offset-intercept-slope*estimate*a.dist)<.055*estimate);
+  if(valid.length<4)return null;
+  return {width:median(valid.map(a=>a.width)),slope,intercept,quality:Math.min(1,valid.length/7)};
+}
+
+// Estimate the displacement of textured patches on the wrist, independently
+// of the hand network. A match always starts at the last measured frame.
+function motion(ref,tile){
+  if(!ref?.tile||!tile)return null;
+  const old=ref.tile, size=ref.width, step=Math.max(1,Math.round(size*.035));
+  const axis=ref.axis, across=V(axis.y,-axis.x);
+  const matches=[];
+  const luma=(t,i)=>t.pixels[i]+2*t.pixels[i+1]+t.pixels[i+2];
+  for(const d of [-.54,-.22,.13]){
+    for(const side of [-.31,0,.31]){
+      const pt=ref.pos.clone().addScaledVector(axis,d*size).addScaledVector(across,side*size*ref.aspect);
+      const x=Math.round(pt.x),y=Math.round(old.h-pt.y);
+      const a=x-old.x,b=y-old.y,c=x-tile.x,e=y-tile.y;
+      if(Math.min(a,b,old.W-1-a,old.H-1-b)<step*4||
+        Math.min(c,e,tile.W-1-c,tile.H-1-e)<step*10)continue;
+      const vals=new Int16Array(81),offsets=new Int32Array(81);
+      let total=0,k=0;
+      for(let j=-4;j<=4;j++)for(let i=-4;i<=4;i++,k++){
+        offsets[k]=4*(j*step*tile.W+i*step);
+        total+=vals[k]=luma(old,4*((b+j*step)*old.W+a+i*step));
+      }
+      let contrast=0;
+      for(const v of vals)contrast+=Math.abs(v-total/81);
+      if(contrast<81*4*4)continue;
+      let cost=Infinity,dx=0,dy=0;
+      function score(u,v){
+        const base=4*((e+v)*tile.W+c+u);
+        let sum=0;
+        for(let i=0;i<81;i++)sum+=luma(tile,base+offsets[i]);
+        const diff=(sum-total)/81;
+        let err=(Math.abs(u)+Math.abs(v))*20/step;
+        for(let i=0;i<81&&err<cost;i++)err+=Math.abs(luma(tile,base+offsets[i])-vals[i]-diff);
+        if(err<cost){cost=err;dx=u;dy=v}
+      }
+      score(0,0);
+      if(cost<81*4*3.2){matches.push(V(0,0));continue}
+      for(let j=-4;j<=4;j++)for(let i=-4;i<=4;i++)score(i*step,j*step);
+      for(let s=step;s>1;){
+        s=Math.ceil(s/2);
+        const x0=dx,y0=dy;
+        for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++)score(x0+i*s,y0+j*s);
+      }
+      if(cost<contrast*.58)matches.push(V(dx,-dy));
+    }
+  }
+  if(matches.length<3)return null;
+  const delta=V(median(matches.map(a=>a.x)),median(matches.map(a=>a.y)));
+  const agree=matches.filter(m=>m.distanceTo(delta)<Math.max(1.6,size*.038));
+  if(agree.length<3||agree.length<matches.length*.55)return null;
+  return delta;
 }
 
 export class Tracker {
-  reset(){this.last=null;this.side=null;this.votes=0}
-  solve(data,ctx,refine){
+  reset(){
+    this.last=null;this.side=null;this.votes=0;this.history=[];
+    this.correction=null;this.ref=null;
+  }
+  follow(ctx){
+    if(!this.last||!this.ref)return null;
+    const delta=motion(this.ref,crop(ctx,this.last.pos,this.last.width));
+    return delta?{...this.last,pos:this.last.pos.clone().add(delta)}:this.last;
+  }
+  solve(data,ctx,refine,freeze=false){
     const {points,world,side,stamp}=data;
     if(!points||!world||!side)return null;
     const {width:w,height:h}=ctx.canvas;
@@ -79,34 +150,86 @@ export class Tracker {
     const across=breadth/Math.max(.45,Math.sqrt(1-dz*dz))*1.02;
     let width=along+(clamp(across,.68*along,1.35*along)-along)*.58*(1-dz*dz);
     if(!Number.isFinite(width)||width<14||width>.65*Math.max(w,h))return null;
-    const aspect=Math.sqrt(.40+.60*normal.z**2);
-    const fit=refine?edges(ctx,wrist,axis,width*aspect):null;
-    if(fit){
-      wrist.addScaledVector(fit.across,fit.intercept*.85);
-      direction.addScaledVector(fit.across,-fit.slope*.8).normalize();
-      width+=.73*(fit.width/aspect-width);
-    }
-    if(!this.last||stamp-this.last.stamp>260||this.last.pos.distanceTo(wrist)>width*1.45)this.reset();
+    const aspect=Math.sqrt(.40+.60*clamp(normal.z**2/(1-pitch*pitch),0,1));
+    if(!this.last||stamp-this.last.stamp>300||this.last.pos.distanceTo(wrist)>width*1.45||
+       this.w!==w||this.h!==h)this.reset();
+    this.w=w;this.h=h;
     const label=side.categoryName;
     if(!this.side)this.side=label;
     this.votes=label!==this.side&&side.score>.78?this.votes+1:0;
-    if(this.votes>=4){this.side=label;this.votes=0;this.last=null}
+    if(this.votes>=6){this.reset();this.side=label}
+    const prev=this.last;
+    const dt=prev?clamp(stamp-prev.stamp,6,150)/1000:1/30;
+    const tile=crop(ctx,wrist,width);
+    const fit=refine&&tile?edges(tile,wrist,axis,width*aspect):null;
+    // Keep an estimate in palm-relative units across brief contour dropouts.
+    // A missed edge must not instantly resize or reorient the bracelet.
+    if(!refine)this.correction=null;
+    if(fit){
+      const measured={ratio:fit.width/(width*aspect),offset:fit.intercept/width,slope:fit.slope};
+      const c=this.correction;
+      if(!c)this.correction={...measured,stamp};
+      else{
+        const k=gain(dt,6*fit.quality);
+        for(const field of ['ratio','offset','slope'])c[field]+=k*(measured[field]-c[field]);
+        c.stamp=stamp;
+      }
+      const confidence=fit.quality;
+      const correction=this.correction;
+      const edgeWidth=width*correction.ratio;
+      width=.12*width+.88*(edgeWidth+(fit.width/aspect-edgeWidth)*.88*confidence);
+      wrist.addScaledVector(V(axis.y,-axis.x),.96*fit.intercept);
+      direction.addScaledVector(V(axis.y,-axis.x),-.86*(correction.slope*.35+fit.slope*.65)).normalize();
+    }else if(this.correction){
+      const c=this.correction;
+      const weight=1-ramp(stamp-c.stamp,350,1400);
+      wrist.addScaledVector(V(axis.y,-axis.x),c.offset*width*.96*weight);
+      direction.addScaledVector(V(axis.y,-axis.x),-c.slope*.86*weight).normalize();
+      width*=1+.88*(c.ratio-1)*weight;
+    }
     const right=this.side==='Right';
     if(!right)normal.negate();
     const x=direction.clone().multiplyScalar(right?-1:1);
     const y=normal.clone().cross(x).normalize();
     const z=x.clone().cross(y).normalize();
     const q=new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x,y,z));
-    const prev=this.last;
+    const raw={width,q:q.clone(),pos:wrist.clone()};
+    this.history.push(raw);
+    if(this.history.length>3)this.history.shift();
     if(prev){
-      const dt=clamp(stamp-prev.stamp,6,120)/1000;
-      const alpha=(base,speed)=>1-Math.exp(-dt*(base+speed));
-      const speed=wrist.distanceTo(prev.pos)/width/dt;
-      wrist.lerp(prev.pos,1-alpha(10,16*speed));
+      const history=this.history, prior=history.at(-2);
+      const flow=motion(this.ref,tile);
+      const predicted=prev.pos.clone();
+      if(flow)predicted.add(flow);
+      const distance=wrist.distanceTo(predicted)/prev.width;
+      const coherent=prior.pos.distanceTo(prev.pos)>.045*prev.width&&
+        prior.pos.clone().sub(prev.pos).dot(wrist.clone().sub(prev.pos))>0;
+      let posGain=gain(dt,(flow?2.3:5)+ramp(distance,.038,.17)*(flow?22:64));
+      if(flow&&flow.length()<Math.max(1.1,prev.width*.012)){
+        const sustained=coherent?ramp(distance,.035,.11):0;
+        predicted.lerp(prev.pos,.65*(1-sustained));
+        posGain=distance<.014?0:gain(dt,1.8+32*sustained);
+        if(distance>.075&&!coherent)posGain=0;
+      }
+      if(!flow&&distance<.009)posGain=0;
+      if(distance>.15&&!coherent&&wrist.distanceTo(prior.pos)>.18*prev.width)posGain=Math.min(posGain,.16);
+      wrist.lerp(predicted,1-posGain);
+
+      // Robust log-scale filter with a soft dead band. Large real zooms
+      // follow promptly once confirmed by more than one observation.
+      const target=median(history.map(r=>r.width));
+      const error=Math.log(target/prev.width);
+      const k=gain(dt,3.8+22*ramp(Math.abs(error),.022,.115));
+      width=freeze||Math.abs(error)<.008?prev.width:
+        prev.width*Math.exp(k*clamp(error,-.14,.14));
+
       const angle=prev.q.angleTo(q);
-      q.slerp(prev.q,1-alpha(8,angle/dt*5));
-      width=prev.width+(width-prev.width)*alpha(7,Math.abs(Math.log(width/prev.width))/dt*6);
+      const confirmed=prior.q.angleTo(q)<angle*.8;
+      const turn=gain(dt,4.2+32*ramp(angle,.085,.38));
+      const blend=angle<.019?0:(!confirmed&&angle>.20?Math.min(turn,.08):turn);
+      q.slerp(prev.q,1-blend);
     }
+    this.ref={tile,pos:wrist.clone(),axis:axis.clone(),width,aspect};
     return this.last={pos:wrist,width,q,right,stamp,fit:!!fit};
   }
 }
