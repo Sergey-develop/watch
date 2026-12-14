@@ -11,10 +11,17 @@ window.addEventListener('pointerdown',()=>keyboard=false,true);
 const animate=()=>!reduced.matches&&!keyboard;
 const roomEl=$('room');
 for(const name of ['badge','home','spec'])roomEl.insertBefore($(name),gallery);
-function centerChoice(smooth){
-  const j=buttons.findIndex(b=>+b.dataset.i===selected);
-  const x=j<0?1838:j*462+221;
-  gallery.scrollTo({left:Math.max(0,x-layout.stripWidth/2),behavior:smooth?'smooth':'instant'});
+function positionChoices(smooth){
+  const item=buttons.find(b=>+b.dataset.i===selected);
+  const width=gallery.clientWidth;
+  let left=(gallery.scrollWidth-width)/2;
+  if(item){
+    const start=item.offsetLeft,end=start+item.offsetWidth;
+    // On desktop, selecting a fully visible tile must not move its neighbours.
+    left=layout.compact?(start+end-width)/2:
+      Math.min(start,Math.max(end-width,gallery.scrollLeft));
+  }
+  gallery.scrollTo({left,behavior:smooth?'smooth':'instant'});
 }
 function showContent(){
   const id='card'+(selected??0);
@@ -23,7 +30,7 @@ function showContent(){
 function resize(){
   const last=layout;
   layout=layoutRoom(innerWidth,innerHeight);
-  if(!roomEl.hidden)centerChoice(false);
+  if(!roomEl.hidden)positionChoices(false);
   if(!overlay.hidden){
     if(last?.compact!==layout.compact)showContent();
     scrollBar();
@@ -46,7 +53,7 @@ function select(i){
       fade.onfinish=()=>prev.remove();
     }
   });
-  if(i!==null)centerChoice(animate());
+  if(i!==null)positionChoices(animate());
   camera?.select(i??0);
 }
 function scrollBar(){
@@ -127,7 +134,7 @@ function home(){
 $('start').onclick=async()=>{
   const token=++session;
   $('landing').hidden=true;$('room').hidden=false;document.body.classList.add('live');
-  centerChoice(false);
+  positionChoices(false);
   if(location.protocol==='file:'||!navigator.mediaDevices)return;
   try{
     camera=await import('./fitting.js?b0587c5178');

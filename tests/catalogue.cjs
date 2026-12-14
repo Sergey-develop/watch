@@ -12,6 +12,8 @@ const models=[
 ];
 const buttons=[...h.matchAll(/<button class="choice" data-i="(\d)" aria-label="([^"]+)"[^>]*>[\s\S]*?<\/button>/g)];
 assert.equal(buttons.length,models.length);
+// Order in the fitting room frame, from the left peek to the right peek.
+assert.deepEqual(buttons.map(b=>Number(b[1])),[0,1,3,6,4,5,2,7]);
 const plain=s=>s.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().toUpperCase();
 for(const [i,[name,asset]] of models.entries()){
  const btn=buttons.find(b=>+b[1]===i);

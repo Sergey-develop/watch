@@ -60,10 +60,11 @@ function layoutRoom(w,h){
   const label=document.querySelector('#bar .guide');
   const labelY=portrait?960-670-47*prompt/guide:960-47*prompt/guide;
   label.style.transform='translate('+(1707-257*prompt/guide)+'px,'+labelY+'px) scale('+prompt/guide+')';
-  // Pull the header out of the scaled hand illustration.
-  const stripScale=max(base,w/3676,min(.615,max(.39,w/1890),h/1420));
+  // The desktop frame crops 398 design pixels off each side of the
+  // 3676px row. Keep its six full tiles and two 44px peeks at all widths.
+  const stripScale=compact?min(max(.39,w/1890),h/850):w/2880;
   const stripWidth=w/stripScale;
-  const margin=h*(base>=.84?100/1920:.036);
+  const margin=h*(compact?.036:100/1920);
   document.getElementById('gallery').style.width=stripWidth+'px';
   place('gallery',0,h-margin-323*stripScale,stripScale);
 
