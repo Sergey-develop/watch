@@ -58,13 +58,13 @@ function leatherMaps(i){
 
 // A continuous shallow relief lifts the time discs under the sapphire.
 // All measurements here and on the extra case parts are in millimetres.
-function dialSurface(i){
+function dialSurface(i,mobile){
   if(i===2)return new T.CircleGeometry(16.55,96);
   const [offset,height,radius]=[
     [7.95,4,6.6],[8.6,4.4,6.8],null,[8.2,3.8,6.3],
     [8.35,3.4,5.1],[7.1,3.5,4.6],[7.4,4.8,5.4],[8.25,3,6.5]
   ][i];
-  const shape=new T.RingGeometry(.0001,16.55,112,38);
+  const shape=new T.RingGeometry(.0001,16.55,mobile?72:112,mobile?22:38);
   const p=shape.attributes.position;
   for(let j=0;j<p.count;j++){
     const x=p.getX(j),y=p.getY(j);
@@ -102,6 +102,8 @@ function caseDetails(i){
 
 export class Watch {
   constructor(canvas){
+    // Keep the same mode in portrait and landscape, independent of tab size.
+    this.mobile=navigator.maxTouchPoints>0&&Math.min(screen.width,screen.height)<=600;
     this.renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true});
     this.renderer.localClippingEnabled=true;
     this.horizon=new T.Plane();
@@ -165,6 +167,21 @@ this.photos=new Map();
       // The reference strap is wider than the occlusion proxy. Fit the outer
       // arcs to the proxy while leaving the lugs, crystal and case untouched.
       const geo=o.geometry,p=geo.attributes.position;
+      // Remove only triangles entirely inside the case, behind the opaque
+      // dial. Keep the case back, bezel, lugs, crystal and texture untouched.
+      if(this.mobile&&['Steel','Gold','Satin'].includes(m.name)){
+        const hidden=new Uint8Array(p.count);
+        for(let v=0;v<p.count;v++){
+          const x=p.getX(v),y=p.getY(v),z=p.getZ(v);
+          hidden[v]=z>.021&&z<.0313&&x*x+y*y<.0163*.0163;
+        }
+        const index=geo.getIndex().array,kept=[];
+        for(let k=0;k<index.length;k+=3){
+          const a=index[k],b=index[k+1],c=index[k+2];
+          if(!hidden[a]||!hidden[b]||!hidden[c])kept.push(a,b,c);
+        }
+        geo.setIndex(kept);
+      }
       const leather=m.name==='Leather';
       const uv=[];
       for(let j=0;j<p.count;j++){
@@ -248,7 +265,7 @@ this.photos=new Map();
     const material=i===2?new T.MeshBasicMaterial({map:texture,toneMapped:false}):
       new T.MeshStandardMaterial({map:texture,color:0x727272,emissiveMap:texture,
         emissive:0xc7c7c7,metalness:.07,roughness:.64,toneMapped:false});
-    const face=new T.Mesh(dialSurface(i),material);
+    const face=new T.Mesh(dialSurface(i,this.mobile),material);
     face.position.z=31.35;
     face.visible=false;
     group.add(face);

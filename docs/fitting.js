@@ -1,4 +1,4 @@
-import {Watch} from './render.js?4833d6a405';
+import {Watch} from './render.js?e25e7771a9';
 import {Tracker} from './pose.js?76c1aa71ec';
 import {DisplayPose} from './display.js?bd57bf3f08';
 import {WristRest} from './rest.js?v=10';
@@ -80,7 +80,8 @@ function capture(){
   const w=Math.round(video.videoWidth*scale),h=Math.round(video.videoHeight*scale);
   if(current.canvas.width!==w||current.canvas.height!==h||!watch.w){
     current.canvas.width=w;current.canvas.height=h;
-    watch.resize(w,h,Math.min(video.videoWidth/w,Math.max(800,Math.min(1280,innerWidth*devicePixelRatio))/Math.max(w,h)));
+    const maxPixels=watch.mobile?960:1280;
+    watch.resize(w,h,Math.min(video.videoWidth/w,Math.max(800,Math.min(maxPixels,innerWidth*devicePixelRatio))/Math.max(w,h)));
     clearTracking();
   }
   latest=performance.now();
@@ -190,7 +191,9 @@ export async function start(i,notify=()=>{}){
       try{
         if(data.error)throw Error(data.error);
         if(data.ready){
-          limit=data.delegate==='GPU'?512:416;
+          // The detector uses a separate, smaller buffer than the video and 3D layer.
+          const gpu=data.delegate==='GPU';
+          limit=watch.mobile?(gpu?384:352):(gpu?512:416);
           detector=true;
           startFrames();
         }else{
