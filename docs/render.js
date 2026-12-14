@@ -3,12 +3,12 @@ import {GLTFLoader} from './loaders/GLTFLoader.js';
 import {RoomEnvironment} from './environments/RoomEnvironment.js';
 
 const X=new T.Vector3(1,0,0);
-// Original transparent catalogue photos, in source pixels: file, left, top, right, bottom.
+// Transparent photos in source pixels: file, left, top, right, bottom, dial centre Y.
 const catalogue=[
-  ['9c4bc3a4f4',191,58,658,779],['e0a00371df',93,79,573,842],
-  ['e8d45e1a3f',195,55,650,778],['e8189ba327',199,58,650,780],
-  ['ea87ac9bd5',83,15,528,885],['c50d50f029',228,64,618,794],
-  ['6f0934ddbf',768,245,1272,1163],['cd4ad3f4e6',175,57,674,806]
+  ['9c4bc3a4f4',191,58,658,779,355],['e0a00371df',93,79,573,842,390],
+  ['e8d45e1a3f',195,55,650,778,349],['e8189ba327',199,58,650,780,350],
+  ['ea87ac9bd5',83,15,528,885,368],['c50d50f029',228,64,618,794,376],
+  ['6f0934ddbf',768,245,1272,1163,648],['cd4ad3f4e6',175,57,674,806,390]
 ];
 export class Watch {
   constructor(canvas){
@@ -54,13 +54,23 @@ export class Watch {
     this.group.add(this.solid);
     // The Figma photographs end at the sides of the wrist.
     // Continue the band around the underside with a simple elliptical arc.
-    const band=new T.CylinderGeometry(1,1,20,64,1,true,1.22,2*Math.PI-2.44);
+    const band=new T.CylinderGeometry(1,1,20,64,1,true,1.08,2*Math.PI-2.16);
     band.rotateZ(Math.PI/2);
     this.band=new T.Mesh(band,new T.MeshStandardMaterial({roughness:.8,side:T.DoubleSide}));
     this.band.scale.set(1,37,22.7);
     this.band.position.y=-1.9;
     this.group.add(this.band);
+    // Physical side wall behind the transparent front photo. The lowest
+    // ring intersects the wrist proxy so the case rests on the surface.
+    const section=[[0,20.9],[16,20.9],[18.9,21.6],[19.9,22.7],
+      [20,26.8],[19.65,27.15],[19.9,27.65],[19.7,28.5],[19.3,29],[0,29]];
+    const wall=new T.LatheGeometry(section.map(([r,z])=>new T.Vector2(r,z)),96);
+    wall.rotateX(Math.PI/2);
+    this.caseSide=new T.Mesh(wall,new T.MeshStandardMaterial({metalness:.78,roughness:.29}));
+    this.caseSide.position.y=-1.9;
+    this.group.add(this.caseSide);
     this.photos=new Map();
+    this.item=0;
     for(const sign of [-1,1]){
       const pin=new T.Mesh(new T.CylinderGeometry(.8,.8,21,16),
         new T.MeshStandardMaterial({color:0xb88642,metalness:.85,roughness:.3}));
@@ -107,11 +117,13 @@ export class Watch {
     this.item=i;
     this.solid.visible=!!this.loaded&&i===2;
     this.band.visible=!this.solid.visible;
+    this.caseSide.visible=!this.solid.visible;
+    this.caseSide.material.color.set(i===2?0xc99a52:i===5?0x474542:0xc2bdb3);
     this.band.material.color.set(i===7?0x882128:0x272526);
     for(const m of this.photos.values())m.visible=false;
     if(this.solid.visible)return;
     if(!this.photos.has(i)){
-      const [file,l,t,r,b]=catalogue[i];
+      const [file,l,t,r,b,cy]=catalogue[i];
       const tex=new T.TextureLoader().load('./assets/'+file+'.png',map=>{
         const {width:w,height:h}=map.image;
         // Compensate for the mirrored video so the dial stays readable.
@@ -120,13 +132,19 @@ export class Watch {
         map.colorSpace=T.SRGBColorSpace;
       });
       // Bend only the strap. Keep the centre of the watch face flat.
-      const shape=new T.PlaneGeometry(46,46*(b-t)/(r-l),1,64);
+      // The product photos have unequal strap lengths. Keep the centre
+      // of the dial over the same physical point for every selection.
+      const shape=new T.PlaneGeometry(46,84,1,84);
       const a=shape.attributes.position;
       for(let j=0;j<a.count;j++){
-        const y=a.getY(j),u=Math.abs(y);
-        const angle=Math.min(1.63,Math.max(0,u-17)/17);
-        a.setY(j,Math.sign(y)*(Math.min(17,u)+20*Math.sin(angle))-1.9);
-        a.setZ(j,1+24*Math.cos(angle));
+        const y=a.getY(j),u=Math.abs(y),sign=Math.sign(y);
+        const wrap=Math.max(0,(u-21)/21);
+        const angle=wrap*Math.PI*.51;
+        const rim=cy-sign*21*(r-l)/46;
+        const src=u<=21?cy-y*(r-l)/46:rim+wrap*((y>0?t:b)-rim);
+        shape.attributes.uv.setY(j,(b-src)/(b-t));
+        a.setY(j,sign*(Math.min(21,u)+16*Math.sin(angle))-1.9);
+        a.setZ(j,22.7*Math.cos(angle)+6.65*(1-wrap)**3);
       }
       const photo=new T.Mesh(shape,new T.MeshBasicMaterial({
         map:tex,transparent:true,toneMapped:false,depthWrite:false
@@ -155,6 +173,8 @@ export class Watch {
       g.quaternion.copy(pose.q);
       g.rotateX((options.flip?Math.PI:0)+options.roll*Math.PI/180);
       g.scale.setScalar(pose.width/71*options.size/100);
+      // Centre the bracelet's inner ellipse, rather than the dial's origin.
+      g.translateY(1.9*g.scale.x);
     }
     this.renderer.render(this.scene,this.camera);
   }

@@ -1,5 +1,5 @@
-import {Watch} from './lab-render.js';
-import {Tracker} from './pose.js?v=2';
+import {Watch} from './lab-render.js?v=7';
+import {Tracker} from './pose.js?v=7';
 
 const $=id=>document.getElementById(id);
 const view=$('view'),stage=view.parentNode,video=$('video'),start=$('start'),file=$('file');
@@ -126,7 +126,7 @@ function result(data){
     status('Рука не найдена');
     hint('Покажите кисть целиком, оставьте место в кадре со стороны локтя.');
   }
-  draw(pose&&latest>stamp?tracker.follow(current):pose);
+  draw(pose&&latest>stamp?tracker.follow(current,latest):pose);
   if(pose){
     const {x,y}=watch.group.position;
     if(Math.min(x,y,w-x,h-y)<pose.width*.42)
@@ -170,7 +170,7 @@ function capture(src){
     const pending=busy;
     if(!busy)dispatch();
     if((pending||avgMs>14)&&pose&&latest-pose.stamp<160){
-      const tracked=tracker.follow(current);
+      const tracked=tracker.follow(current,latest);
       if(tracked&&(!displayed||tracked.pos.distanceToSquared(displayed.pos)>.01))draw(tracked);
     }
   }catch(e){fail(e)}

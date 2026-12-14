@@ -91,7 +91,7 @@ $('start').onclick=async()=>{
   centerChoice(false);
   if(location.protocol==='file:'||!navigator.mediaDevices)return;
   try{
-    camera=await import('./fitting.js?v=4');
+    camera=await import('./fitting.js?v=7');
     if(session===token)await camera.start(selected??0);
   }catch(error){console.warn('Примерочная открыта без видеопотока.',error.name)}
 };

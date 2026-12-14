@@ -1,5 +1,5 @@
-import {Watch} from './render.js?v=3';
-import {Tracker} from './pose.js';
+import {Watch} from './render.js?v=7';
+import {Tracker} from './pose.js?v=7';
 
 const video=document.getElementById('video'),room=document.getElementById('room');
 const makeContext=()=>document.createElement('canvas').getContext('2d',{alpha:false,willReadFrequently:true});
@@ -43,7 +43,7 @@ function result(data){
     if(!pose)return;
     tracker.reset();pose=null;
   }
-  draw(pose&&latest>data.stamp?tracker.follow(current)||pose:pose);
+  draw(pose&&latest>data.stamp?tracker.follow(current,latest)||pose:pose);
 }
 function capture(){
   if(!video.videoWidth||!video.videoHeight||video.readyState<2)return;
@@ -58,7 +58,7 @@ function capture(){
   current.drawImage(video,0,0,w,h);
   if(!busy)send();
   else if(pose&&latest-pose.stamp<160){
-    const predicted=tracker.follow(current);
+    const predicted=tracker.follow(current,latest);
     if(predicted)draw(predicted);
   }
 }

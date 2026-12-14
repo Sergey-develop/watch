@@ -102,6 +102,7 @@ export class Watch {
       g.quaternion.copy(pose.q);
       g.rotateX((options.flip?Math.PI:0)+options.roll*Math.PI/180);
       g.scale.setScalar(pose.width/71*options.size/100);
+      g.translateY(1.9*g.scale.x);
     }
     this.renderer.render(this.scene,this.camera);
   }
