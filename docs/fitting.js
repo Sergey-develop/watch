@@ -1,7 +1,7 @@
-import {Watch} from './render.js?v=7';
-import {Tracker} from './pose.js?v=8';
-import {DisplayPose} from './display.js?v=9';
-import {WristRest} from './rest.js?v=9';
+import {Watch} from './render.js?v=10';
+import {Tracker} from './pose.js?v=10';
+import {DisplayPose} from './display.js?v=10';
+import {WristRest} from './rest.js?v=10';
 
 const video=document.getElementById('video'),room=document.getElementById('room');
 const makeContext=()=>document.createElement('canvas').getContext('2d',{alpha:false,willReadFrequently:true});

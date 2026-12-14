@@ -8,6 +8,8 @@ function median(a){
 }
 const gain=(dt,rate)=>1-Math.exp(-dt*rate);
 const ramp=(n,a,b)=>clamp((n-a)/(b-a),0,1);
+const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+const depthRatio=21.5/35.6;
 const middle=p=>p[9].clone().add(p[13]).addScaledVector(p[5],.5).addScaledVector(p[17],.5).multiplyScalar(1/3);
 const span=p=>p[17].clone().sub(p[5]).addScaledVector(p[13].clone().sub(p[9]),.6).multiplyScalar(1/1.2);
 
@@ -120,7 +122,9 @@ function motion(ref,tile){
 
 export class Tracker {
   reset(){
-    this.last=null;this.side=null;this.votes=0;this.history=[];
+    this.last=null;this.side=null;this.history=[];
+    this.roll=null;this.rate=0;this.mirrors=0;this.angularSpeed=0;
+    this.thickness=1;this.calibration=null;
     this.correction=null;this.ref=null;this.spin=null;
   }
   follow(ctx,stamp){
@@ -162,7 +166,7 @@ export class Tracker {
     if(length<Math.max(14,.022*w)||wrist.x<0||wrist.y<0||wrist.x>w||wrist.y>h)return null;
     axis.normalize();
     const depth=middle(m).sub(m[0]).normalize().z;
-    const pitch=clamp(depth*.40+long.clone().normalize().z*.32,-.6,.6);
+    const pitch=clamp(depth*.50+long.clone().normalize().z*.36,-.6,.6);
     // Project the 3D knuckle span onto the transverse plane. A tiny
     // projected 2D span cannot reliably distinguish the two sides at 90°.
     const lateral=V(axis.y,-axis.x);
@@ -172,21 +176,41 @@ export class Tracker {
     const cosRoll=.65*real.dot(lateral)+.35*image.dot(lateral);
     const sinRoll=.65*real.dot(front)+.35*image.dot(front);
     if(Math.hypot(cosRoll,sinRoll)<.23)return null;
-    const roll=Math.atan2(sinRoll,cosRoll),dz=Math.sin(roll);
+    let roll=Math.atan2(sinRoll,cosRoll);
+    const rawSin=Math.sin(roll);
     const along=length/Math.sqrt(1-pitch*pitch)*.76;
-    const across=breadth/Math.max(.45,Math.sqrt(1-dz*dz))*1.02;
-    let width=along+(clamp(across,.68*along,1.35*along)-along)*.58*(1-dz*dz);
+    const across=breadth/Math.max(.45,Math.sqrt(1-rawSin*rawSin))*1.02;
+    let width=along+(clamp(across,.68*along,1.35*along)-along)*.58*(1-rawSin*rawSin);
     if(!Number.isFinite(width)||width<14||width>.65*Math.max(w,h))return null;
-    const aspect=Math.hypot(Math.cos(roll),21.5/35.6*dz);
     if(!this.last||stamp-this.last.stamp>300||this.last.pos.distanceTo(wrist)>width*1.45||
        this.w!==w||this.h!==h)this.reset();
     this.w=w;this.h=h;
-    const label=side.categoryName;
-    if(!this.side)this.side=label;
-    this.votes=label!==this.side&&side.score>.78&&Math.abs(cosRoll)>.45?this.votes+1:0;
-    if(this.votes>=6){this.reset();this.side=label}
+    // A continuous wrist cannot switch hands during pronation. Reacquire
+    // handedness on loss, a different wrist location or camera reset.
+    if(!this.side)this.side=side.categoryName;
     const prev=this.last;
     const dt=prev?clamp(stamp-prev.stamp,6,150)/1000:1/30;
+    if(prev){
+      // When knuckles overlap in projection the depth estimate can mirror.
+      // Choose the branch consistent with recent motion, including at ±π.
+      const expected=this.roll+this.rate*Math.min(dt,.065);
+      const mirrored=Math.abs(rawSin)>.11&&Math.abs(wrap(-roll-expected))+.055<Math.abs(wrap(roll-expected));
+      this.mirrors=mirrored?this.mirrors+1:0;
+      // Even small rotations can get two inverted depth estimates. Allow
+      // a sustained change near face-on to correct the initial branch.
+      if(mirrored&&(Math.abs(rawSin)>.60||this.mirrors<=2))
+        roll=-roll;
+      // Depth is noisy around flat poses. Ramp up angular speed there
+      // instead of snapping to the opposite tilt after a sign change.
+      const base=2+4.5*ramp(Math.abs(rawSin),.18,.6);
+      const limit=Math.min(.58,dt*(base+Math.min(4,Math.abs(this.rate))));
+      const step=clamp(wrap(roll-this.roll),-limit,limit);
+      roll=wrap(this.roll+step);
+      this.rate+=gain(dt,20)*(step/dt-this.rate);
+    }
+    this.roll=roll;
+    const dz=Math.sin(roll),cos=Math.cos(roll);
+    let aspect=Math.hypot(cos,depthRatio*this.thickness*dz);
     const tile=crop(ctx,wrist,width);
     // Start the section search on the last forearm, independent of wrist flexion.
     const priorAxis=this.ref?.axis;
@@ -198,6 +222,22 @@ export class Tracker {
     // A missed edge must not instantly resize or reorient the bracelet.
     if(!refine)this.correction=null;
     if(fit){
+      // Calibrate width with the back or palm facing the camera. Near the
+      // edge the same measurement describes thickness, not a larger dial.
+      const frontal=1-ramp(Math.abs(dz),.28,.65);
+      if(frontal>0){
+        const ratio=clamp(fit.width/(aspect*along),.72,1.32);
+        this.calibration??=ratio;
+        this.calibration+=gain(dt,5*frontal*fit.quality)*(ratio-this.calibration);
+      }
+      const sideWeight=ramp(Math.abs(dz),.55,.93);
+      if(sideWeight>0&&!freeze){
+        const relative=fit.width/(along*(this.calibration??1));
+        const thick=Math.sqrt(Math.max(0,relative**2-cos**2))/Math.abs(dz)/depthRatio;
+        const weight=fit.quality*sideWeight;
+        this.thickness+=(clamp(thick,.86,1.26)-this.thickness)*(prev?gain(dt,13*weight):weight);
+        aspect=Math.hypot(cos,depthRatio*this.thickness*dz);
+      }
       const observed=scan.clone().addScaledVector(acrossScan,-fit.slope).normalize();
       const bend=-observed.dot(lateral)/Math.max(.5,observed.dot(axis));
       const measured={ratio:fit.width/(width*aspect),offset:fit.intercept/width,slope:bend};
@@ -212,6 +252,7 @@ export class Tracker {
       const correction=this.correction;
       const edgeWidth=width*correction.ratio;
       width=.12*width+.88*(edgeWidth+(fit.width/aspect-edgeWidth)*.88*confidence);
+      width+=(along*(this.calibration??1)-width)*sideWeight*.72*confidence;
       wrist.addScaledVector(acrossScan,fit.intercept);
       midline=wrist.clone();
       arm.lerp(observed,.96*confidence).normalize();
@@ -264,13 +305,15 @@ export class Tracker {
         prev.width*Math.exp(k*clamp(error,-.14,.14));
 
       const angle=prev.q.angleTo(q);
-      const confirmed=prior.q.angleTo(q)<angle*.8;
+      const confirmed=prior.q.angleTo(q)<angle*.86;
       const turning=confirmed&&angle>.04;
-      const turn=gain(dt,4.2+32*ramp(angle,.085,.38)+(turning?38*ramp(angle,.04,.14):0));
-      const blend=angle<.019?0:(!confirmed&&angle>.20?Math.min(turn,.08):turn);
+      const turn=gain(dt,5+26*ramp(angle,.055,.28)+(turning?32*ramp(angle,.022,.13):0));
+      const maxStep=Math.min(9,this.angularSpeed+.6+14*dt)*dt;
+      const blend=angle<.012?0:Math.min(turn,maxStep/angle,!confirmed&&angle>.20?.08:1);
       q.slerp(prev.q,1-blend);
       const step=prev.q.clone().invert().multiply(q);
       const moved=prev.q.angleTo(q);
+      this.angularSpeed=moved/dt;
       if(turning&&moved>.022&&moved<.4)this.spin={step,ms:dt*1000,angle:moved};
       if(midline&&fit.quality>.55){
         // Skin slides sideways during pronation. Use flow along the arm,
@@ -288,6 +331,6 @@ export class Tracker {
       }
     }
     this.ref={tile,pos:wrist.clone(),axis:arm,width,aspect};
-    return this.last={pos:wrist,width,q,right,stamp,fit:!!fit};
+    return this.last={pos:wrist,width,q,right,stamp,fit:!!fit,thickness:this.thickness};
   }
 }

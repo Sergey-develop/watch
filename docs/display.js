@@ -48,6 +48,8 @@ export class DisplayPose {
       this.velocity.lerp(this.point,k);
       this.delta.copy(old.q).invert().multiply(p.q);
       this.delta.slerp(ID,1-(valid&&angle<.41?ramp(angle,.016,.065)*Math.min(1,10/dt):0));
+      if(this.delta.x*this.rotation.x+this.delta.y*this.rotation.y+this.delta.z*this.rotation.z<0)
+        this.rotation.identity();
       this.rotation.slerp(this.delta,k);
     }
     this.target=p;this.stamp=stamp;this.pending=true;
@@ -73,13 +75,16 @@ export class DisplayPose {
     const t=Math.min(ms/10,.14/Math.max(.0001,angle));
     this.turn.copy(p.q).multiply(this.delta.copy(ID).slerp(this.rotation,t));
     out.pos.lerp(this.point,blend);
-    out.q.slerp(this.turn,blend);
+    // Ease back into tracking after a hold, even if several camera frames
+    // of rotation accumulated while the movement was being confirmed.
+    out.q.rotateTowards(this.turn,Math.min(dt*.009,blend*out.q.angleTo(this.turn)));
     out.width+=blend*(p.width-out.width);
+    out.thickness=(out.thickness??1)+blend*((p.thickness??1)-(out.thickness??1));
     out.stamp=p.stamp;
     if(age>this.interval+38&&out.pos.distanceTo(p.pos)<.035&&out.q.angleTo(p.q)<.0015&&
       Math.abs(out.width-p.width)<.035){
       this.pending=false;
-      out.pos.copy(p.pos);out.q.copy(p.q);out.width=p.width;
+      out.pos.copy(p.pos);out.q.copy(p.q);out.width=p.width;out.thickness=p.thickness??1;
     }
     return out;
   }

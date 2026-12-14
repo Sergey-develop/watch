@@ -13,6 +13,9 @@ const catalogue=[
 export class Watch {
   constructor(canvas){
     this.renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true});
+    this.renderer.localClippingEnabled=true;
+    this.horizon=new T.Plane();
+    this.radialY=new T.Vector3();this.radialZ=new T.Vector3();
     this.renderer.toneMapping=T.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure=.92;
     this.camera=new T.OrthographicCamera(-1,1,1,-1,.1,10000);
@@ -54,9 +57,9 @@ export class Watch {
     this.group.add(this.solid);
     // The Figma photographs end at the sides of the wrist.
     // Continue the band around the underside with a simple elliptical arc.
-    const band=new T.CylinderGeometry(1,1,20,64,1,true,1.08,2*Math.PI-2.16);
+    const band=new T.CylinderGeometry(1,1,20,96,1,true,Math.PI/2-.025,Math.PI+.05);
     band.rotateZ(Math.PI/2);
-    this.band=new T.Mesh(band,new T.MeshStandardMaterial({roughness:.8,side:T.DoubleSide}));
+    this.band=new T.Mesh(band,new T.MeshStandardMaterial({roughness:.9,clippingPlanes:[this.horizon]}));
     this.band.scale.set(1,37,22.7);
     this.band.position.y=-1.9;
     this.group.add(this.band);
@@ -86,6 +89,7 @@ export class Watch {
       if(!o.isMesh)return;
       const m=o.material;
       m.side=T.FrontSide;
+      if(m.name==='Leather')m.clippingPlanes=[this.horizon];
       if(m.name==='Crystal'){
         m.transparent=true;m.opacity=.115;m.depthWrite=false;m.roughness=.08;
       }
@@ -119,11 +123,10 @@ export class Watch {
     this.band.visible=!this.solid.visible;
     this.caseSide.visible=!this.solid.visible;
     this.caseSide.material.color.set(i===2?0xc99a52:i===5?0x474542:0xc2bdb3);
-    this.band.material.color.set(i===7?0x882128:0x272526);
     for(const m of this.photos.values())m.visible=false;
     if(this.solid.visible)return;
+    const [file,l,t,r,b,cy]=catalogue[i];
     if(!this.photos.has(i)){
-      const [file,l,t,r,b,cy]=catalogue[i];
       const tex=new T.TextureLoader().load('./assets/'+file+'.png',map=>{
         const {width:w,height:h}=map.image;
         // Compensate for the mirrored video so the dial stays readable.
@@ -139,12 +142,13 @@ export class Watch {
       for(let j=0;j<a.count;j++){
         const y=a.getY(j),u=Math.abs(y),sign=Math.sign(y);
         const wrap=Math.max(0,(u-21)/21);
-        const angle=wrap*Math.PI*.51;
+        const start=Math.asin(21/37);
+        const angle=start+wrap*(Math.PI/2-start);
         const rim=cy-sign*21*(r-l)/46;
-        const src=u<=21?cy-y*(r-l)/46:rim+wrap*((y>0?t:b)-rim);
+        const src=u<=21?cy-y*(r-l)/46:rim+.79*wrap*((y>0?t:b)-rim);
         shape.attributes.uv.setY(j,(b-src)/(b-t));
-        a.setY(j,sign*(Math.min(21,u)+16*Math.sin(angle))-1.9);
-        a.setZ(j,22.7*Math.cos(angle)+6.65*(1-wrap)**3);
+        a.setY(j,sign*(u<=21?u:37*Math.sin(angle))-1.9);
+        a.setZ(j,22.7*Math.cos(angle)+(29.35-22.7*Math.cos(start))*(1-wrap)**4);
       }
       const photo=new T.Mesh(shape,new T.MeshBasicMaterial({
         map:tex,transparent:true,toneMapped:false,depthWrite:false
@@ -152,7 +156,20 @@ export class Watch {
       photo.renderOrder=2;
       this.photos.set(i,photo);this.group.add(photo);
     }
-    this.photos.get(i).visible=true;
+    const face=this.photos.get(i);
+    face.visible=true;
+    // Continue the material using an interior strip of this watch's strap.
+    // Mirror each repeat at the fold so there is no abrupt texture seam.
+    const half=[.204,.20,.20,.202,.227,.232,.228,.201][i];
+    const rim=cy+21*(r-l)/46;
+    const {position,uv}=this.band.geometry.attributes;
+    for(let k=0;k<uv.count;k++){
+      const fold=Math.abs((k%97)%32-16)/16;
+      uv.setXY(k,.5+position.getX(k)*half/10,(b-rim)*(.76-.55*fold)/(b-t));
+    }
+    uv.needsUpdate=true;
+    this.band.scale.x=46*half/10;
+    this.band.material.map=face.material.map;
   }
   resize(w,h,ratio=1){
     this.renderer.setSize(Math.round(w*ratio),Math.round(h*ratio),false);
@@ -163,6 +180,7 @@ export class Watch {
     const g=this.group;
     g.visible=!!pose||demo;
     this.shadow.visible=this.occluder.visible=!demo&&options.mask;
+    this.horizon.constant=1e6;
     if(demo){
       g.position.set(this.w/2,this.h/2,0);
       g.scale.setScalar(Math.min(this.h/115,this.w/95));
@@ -173,6 +191,17 @@ export class Watch {
       g.quaternion.copy(pose.q);
       g.rotateX((options.flip?Math.PI:0)+options.roll*Math.PI/180);
       g.scale.setScalar(pose.width/71*options.size/100);
+      g.scale.z*=pose.thickness??1;
+      if(options.mask){
+        // A ray tangent to the elliptic cross-section separates the visible
+        // leather from its far side. Reject the back even where a flared
+        // strap would protrude past the depth proxy's silhouette.
+        const y=this.radialY.set(0,1,0).applyQuaternion(g.quaternion);
+        const z=this.radialZ.set(0,0,1).applyQuaternion(g.quaternion);
+        const n=this.horizon.normal.copy(y).multiplyScalar(y.z/(35.6*g.scale.y)**2)
+          .addScaledVector(z,z.z/(21.5*g.scale.z)**2).normalize();
+        this.horizon.constant=-n.dot(g.position)+1.2*g.scale.x;
+      }
       // Centre the bracelet's inner ellipse, rather than the dial's origin.
       g.translateY(1.9*g.scale.x);
     }

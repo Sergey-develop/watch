@@ -9,6 +9,7 @@ export class WristRest {
   }
   reset(){
     this.anchor=null;this.locked=false;this.votes=0;this.samples=0;this.drift=0;
+    this.turnFrames=0;this.lastTurn=0;
   }
   begin(p,frame){
     this.reset();
@@ -66,8 +67,13 @@ export class WristRest {
     const visible=strong||changed>.033||error>4.5;
     const shift=distance>.026||turn>.064||size>.034;
     const fast=distance>.065||turn>.15||size>.085;
+    // Don't freeze part-way through a subtle, steadily increasing turn.
+    // Check more than two frames so brief depth spikes cannot break a hold.
+    this.turnFrames=turn>.018&&turn>this.lastTurn+.003?this.turnFrames+1:0;
+    this.lastTurn=turn;
+    const rotating=this.turnFrames>=3&&turn>.049&&(changed>.012||error>3.2||turn>.125);
     if(!this.locked){
-      if((visible&&shift)||strong||fast||a.right!==p.right)return this.begin(p,frame);
+      if(rotating||(visible&&shift)||strong||fast||a.right!==p.right)return this.begin(p,frame);
       if(++this.samples>=3&&p.stamp-a.stamp>=115)this.locked=true;
       return this.locked;
     }
@@ -76,13 +82,15 @@ export class WristRest {
     const distinct=distance>.014||turn>.04||size>.02;
     // A low-contrast surface can turn without many visible texture changes.
     // A sustained move must still unlock it. Ignore one-off pose spikes.
-    const drift=distance>.064||turn>.098||size>.054;
+    const quiet=changed<.006&&error<2.6;
+    const drift=quiet ? distance>.12||turn>.14||size>.085 :
+      distance>.064||turn>.098||size>.054;
     this.drift=drift?this.drift+1:0;
-    const evidence=(strong&&distinct)||(visible&&shift)||(turn>.07&&error>2.2)||
+    const evidence=(strong&&distinct)||(visible&&shift)||(turn>.07&&!quiet)||
       ((changed>.012||error>2.6)&&fast);
     this.votes=evidence?this.votes+1:0;
     const needed=strong&&fast?1:strong||fast?2:3;
-    if(this.votes>=needed||this.drift>=3)return this.begin(p,frame);
+    if(rotating||this.votes>=needed||this.drift>=3)return this.begin(p,frame);
     return true;
   }
 }
