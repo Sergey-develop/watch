@@ -5,13 +5,22 @@ body.live{background:#444}
 [hidden]{display:none!important}
 main,section,div,p,h1,svg,img,button,nav,article,.crop,canvas,video{position:absolute;top:0;left:0}
 svg{overflow:visible}
-text{white-space:pre;font-kerning:none;font-variant-ligatures:none;text-rendering:geometricPrecision}
+/* Onest styles from the Figma text layers. Line breaks match the desktop frames. */
+.copy{position:absolute;inset:0 auto auto 0;white-space:nowrap;font-weight:400;text-align:left}
+.headline{font-size:130px;line-height:121px;margin-top:1px}
+.start-label{font-size:46px;line-height:43px;font-weight:500;color:#e3dbcb}
+.prompt{font-size:50px;line-height:47px;color:white;text-align:center}
+.choice-label{font-size:26px;line-height:24px;color:#e3dbcb}
+.model-title{font-size:60px;line-height:56px;font-weight:500;color:#c3a057}
+.description{font-size:26px;line-height:29px;font-weight:300}
+.description strong{font-weight:500;color:#c3a057}
+.collection{font-size:79px;line-height:61px;font-weight:700;letter-spacing:-.03em;color:#c4bba833}
+.spec-name{font-size:20px;line-height:19px;color:#c3a057}
+.spec-value{font-size:18px;line-height:20px;font-weight:300;text-align:right}
 button{color:inherit;background:transparent;border:0;cursor:pointer;appearance:none;font:inherit;touch-action:manipulation}
 button>*{pointer-events:none}
 .button-art{width:362px;height:80px}
-.button-art p,.use-outlines .button-label{display:none}
-.use-outlines .button-art p{display:block}
-.button-label{width:max-content;white-space:nowrap;color:#373737;font-weight:400;font-kerning:none;font-variant-ligatures:none}
+.button-label{width:max-content;white-space:nowrap;color:#373737;font-weight:400}
 button:focus-visible,article:focus-visible{outline:4px solid #fff;outline-offset:-4px}
 button:active{filter:brightness(.93)}
 img,.crop{pointer-events:none;user-select:none}

@@ -16,11 +16,9 @@ function layoutRoom(w,h){
     const el=document.getElementById(id);
     box(el,x,y,362*k,80*k);
     el.querySelector('.button-art').style.transform='scale('+k+')';
-    // At full size the original Figma glyphs retain the exact letter spacing.
-    el.classList.toggle('use-outlines',k>=1);
     Object.assign(el.querySelector('.button-label').style,{
       left:snap(107*k)+'px',top:snap(31*k)+'px',
-      fontSize:snap(20.337425*k)+'px',lineHeight:snap(19*k)+'px'
+      fontSize:20.337425*k+'px',lineHeight:snap(19*k)+'px'
     });
   }
   function place(id,x,y,k){
@@ -78,7 +76,11 @@ function layoutRoom(w,h){
   const panel=document.getElementById('panel');
   const panelY=outside?(h-panelHeight*panelScale)/2+1.5*base:close*60+28;
   panel.style.width=panelWidth+'px';panel.style.height=panelHeight+'px';
-  place('panel',mid-panelWidth*panelScale/2,panelY,panelScale);
+  // Lay out text at the actual zoom instead of scaling a scrolling bitmap.
+  panel.style.zoom=panelScale;
+  panel.style.left=snap(mid-panelWidth*panelScale/2)/panelScale+'px';
+  panel.style.top=snap(panelY)/panelScale+'px';
+  panel.style.transform='none';
   place('dismiss',w-(outside?w/18:12)-100*close,outside?h*93/1920:12,close);
   panel.style.setProperty('--photo',(panelWidth-44)/789);
   const railTop=min(299,panelHeight*.242);
