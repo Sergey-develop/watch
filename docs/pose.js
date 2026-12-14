@@ -15,6 +15,7 @@ const span=p=>p[17].clone().sub(p[5]).addScaledVector(p[13].clone().sub(p[9]),.6
 // No fixed skin colour. Reject unilateral edges, sleeves and inconsistent width.
 function crop(ctx,wrist,estimate){
   const {width:w,height:h}=ctx.canvas;
+  if(ctx.frame)return {x:0,y:0,W:w,H:h,h,pixels:ctx.frame.data};
   const r=Math.ceil(1.3*estimate), x=Math.max(0,Math.floor(wrist.x-r)), y=Math.max(0,Math.floor(h-wrist.y-r));
   const W=Math.min(w-x,2*r), H=Math.min(h-y,2*r);
   if(W<=0||H<=0)return null;
