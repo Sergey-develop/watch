@@ -30,12 +30,12 @@ video:not(.playing){visibility:hidden}
 #strip{width:3676px;height:323px;display:flex;gap:20px}
 .choice{position:relative;flex:0 0 442px;height:323px;touch-action:pan-x;user-select:none}
 #details{background:#00000026;backdrop-filter:blur(6px)}
-#panel{background:#e8e8e8;overflow:hidden}
+#panel{background:#e7e7e7;overflow:hidden}
 #page{width:100%;height:100%;overflow:auto;scrollbar-width:none;overscroll-behavior:contain;touch-action:pan-y}
-#shade{top:auto;bottom:0;width:100%;height:min(14%,171px);background:linear-gradient(transparent,#e8e8e8);pointer-events:none}
-#rail{left:849px;top:299px;width:7px;height:883px;background:#c3a0571a;border-radius:100px;touch-action:none;cursor:pointer}
+#shade{top:auto;bottom:0;width:100%;height:min(14%,171px);background:linear-gradient(transparent,#e7e7e7);pointer-events:none}
+#rail{left:849px;top:299px;width:7px;height:883px;background:#e3e0d9;border-radius:100px;touch-action:none;cursor:pointer}
 #rail::before{content:'';position:absolute;inset:0 -16px}
-#thumb{width:7px;height:39.97735%;border-radius:100px;background:#c3a05766;pointer-events:none}
+#thumb{width:7px;height:39.97735%;border-radius:100px;background:#dbcfb5;pointer-events:none}
 #page>div{position:relative}
 #dismiss:before{content:'';position:absolute;inset:-20px}
 .readable{padding:42px 22px 26px;color:#171613;line-height:1.42;font-size:16px}
@@ -65,16 +65,16 @@ button:active{filter:brightness(.91)!important;translate:0 2px}
 @keyframes sweep{from{opacity:0;rotate:-20deg}to{opacity:1;rotate:0deg}}
 @keyframes leave{to{opacity:0;translate:0 10px}}
 @media(prefers-reduced-motion:no-preference){
-  #landing,#room,video.playing{animation:fade .28s ease-out both}
-  #movement>div{transform-origin:50% 50%;animation:sweep 1.2s var(--ease) both}
-  #line1,#line2,#line3,#signature,#start{animation:reveal .62s var(--ease) both}
+  #landing,#room,video.playing{animation:fade .28s ease-out backwards}
+  #movement>div{transform-origin:50% 50%;animation:sweep 1.2s var(--ease) backwards}
+  #line1,#line2,#line3,#signature,#start{animation:reveal .62s var(--ease) backwards}
   #line2{animation-delay:55ms}
   #line3{animation-delay:110ms}
   #signature{animation-delay:165ms}
   #start{animation-delay:200ms}
-  #gallery{animation:reveal .36s var(--ease) both}
+  #gallery{animation:reveal .36s var(--ease) backwards}
   #details{animation:fade .2s ease-out both}
-  #panel{animation:reveal .28s var(--ease) both}
+  #panel{animation:reveal .28s var(--ease) backwards}
   #details.closing{animation:fade .17s ease-out reverse both}
   #details.closing #panel{animation:leave .16s ease both}
 }
