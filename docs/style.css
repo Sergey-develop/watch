@@ -8,6 +8,10 @@ svg{overflow:visible}
 text{white-space:pre;font-kerning:none;font-variant-ligatures:none;text-rendering:geometricPrecision}
 button{color:inherit;background:transparent;border:0;cursor:pointer;appearance:none;font:inherit;touch-action:manipulation}
 button>*{pointer-events:none}
+.button-art{width:362px;height:80px}
+.button-art p,.use-outlines .button-label{display:none}
+.use-outlines .button-art p{display:block}
+.button-label{width:max-content;white-space:nowrap;color:#373737;font-weight:400;font-kerning:none;font-variant-ligatures:none}
 button:focus-visible,article:focus-visible{outline:4px solid #fff;outline-offset:-4px}
 button:active{filter:brightness(.93)}
 img,.crop{pointer-events:none;user-select:none}

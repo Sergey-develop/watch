@@ -4,6 +4,25 @@
 function layoutRoom(w,h){
   const min=Math.min,max=Math.max,base=min(w/2880,h/1920);
   const mid=w/2,compact=w<700,portrait=w/h<.85;
+  // Lay out lettering at the final display size. A scaled compositor layer
+  // can blur even an SVG when it lands between device pixels.
+  const dpr=window.devicePixelRatio||1;
+  const snap=v=>Math.round(v*dpr)/dpr;
+  function box(el,x,y,width,height,roundHeight=true){
+    Object.assign(el.style,{transform:'none',left:snap(x)+'px',top:snap(y)+'px',
+      width:snap(width)+'px',height:(roundHeight?snap(height):height)+'px'});
+  }
+  function control(id,x,y,k){
+    const el=document.getElementById(id);
+    box(el,x,y,362*k,80*k);
+    el.querySelector('.button-art').style.transform='scale('+k+')';
+    // At full size the original Figma glyphs retain the exact letter spacing.
+    el.classList.toggle('use-outlines',k>=1);
+    Object.assign(el.querySelector('.button-label').style,{
+      left:snap(107*k)+'px',top:snap(31*k)+'px',
+      fontSize:snap(20.337425*k)+'px',lineHeight:snap(19*k)+'px'
+    });
+  }
   function place(id,x,y,k){
     const el=document.getElementById(id);
     el.style.transform='translate3d('+x+'px,'+y+'px,0) scale('+k+')';
@@ -13,7 +32,7 @@ function layoutRoom(w,h){
   const cy=h*(portrait?.465:.5);
   place('sun',mid-1725.66667*artwork,cy-1475.55554*artwork,artwork);
   const brand=min(w/920,h/620,max(.62,base));
-  place('brand',mid-125*brand,h*.06-35*brand,brand);
+  box(document.getElementById('brand'),mid-125*brand,h*.06-35*brand,250*brand,70*brand);
   const start=min(w/1370,h/1180,max(base,title,.46));
   place('start',mid-587*start,h*1690.5/1920-69.5*start,start);
   const center=h*(portrait?.395:665/1920);
@@ -30,9 +49,12 @@ function layoutRoom(w,h){
   const badge=max(base,min(.66,w/1180,h/760));
   const top=max(12,h*118/1920-40*controls,stacked?0:78*badge+min(18,h*.018)-40*controls);
   const by=stacked?top+80*controls+10:top+40*controls-78*badge;
-  place('badge',mid-200*badge+30*max(0,(base-.8)*5),max(6,by),badge);
-  place('home',edge,top,controls);
-  place('spec',w-edge-362*controls,top,controls);
+  const badgeEl=document.getElementById('badge');
+  box(badgeEl,mid-200*badge+30*max(0,(base-.8)*5),max(6,by),400*badge,156*badge);
+  badgeEl.style.borderRadius=40*badge+'px';
+  box(badgeEl.firstElementChild,75*badge,43*badge,250*badge,70.561615*badge,false);
+  control('home',edge,top,controls);
+  control('spec',w-edge-362*controls,top,controls);
   const guide=min(w/2350,h/1720,max(1,base));
   document.getElementById('scene').style.transform='translate('+(mid-1440*guide)+'px,'+(h/2-960*guide)+'px) scale('+guide+')';
   document.getElementById('bar').style.transform='translate(-267px,0)';
