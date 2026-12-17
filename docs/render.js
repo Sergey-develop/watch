@@ -1,6 +1,5 @@
 import * as T from 'three';
 import {GLTFLoader} from './loaders/GLTFLoader.js';
-import {RoomEnvironment} from './environments/RoomEnvironment.js';
 
 const X=new T.Vector3(1,0,0);
 
@@ -18,6 +17,74 @@ const catalogue=[
   [226,259,283,0xcecaca,'#78101b','#dc7973',0x9c0e18]
 ];
 const photoSource=i=>document.getElementById('active'+i).content.querySelector('img').getAttribute('src');
+
+// Fixed studio panels in camera space. Bake into the metal's environment
+// once. Sample the same panels on the curved crystal without another pass.
+const panels=`
+  float strip(vec2 p,vec2 size,float feather){
+    vec2 d=abs(p)-size;
+    return 1.-smoothstep(-feather,feather,max(d.x,d.y));
+  }
+  vec3 studio(vec3 r){
+    vec2 uv=mat2(.866,-.5,.5,.866)*r.xy;
+    float front=smoothstep(.04,.44,r.z);
+    vec3 light=mix(vec3(.055,.032,.018),vec3(.12,.16,.245),smoothstep(-.55,.8,r.y));
+    light*=.35+.65*smoothstep(-.6,.6,uv.x);
+    // Broad key and its narrower edge, with a dark gap between them.
+    light+=vec3(1.,.959,.887)*front*(
+      6.5*strip(uv-vec2(.285,.16),vec2(.067,.66),.044)
+      +3.8*strip(uv-vec2(.173,.16),vec2(.007,.65),.011));
+    light+=vec3(.76,.88,1.)*front*2.9*strip(uv+vec2(.48,.12),vec2(.116,.75),.105);
+    light+=vec3(.91,.97,1.)*5.6*strip(vec2(r.z+.13,r.y-.12),vec2(.083,.78),.065);
+    light+=vec3(1.,.84,.68)*3.2*strip(vec2(r.x+.09,r.z+.52),vec2(.72,.15),.095);
+    light+=vec3(.78,.89,1.)*2.9*smoothstep(.76,.96,r.y);
+    return light;
+  }`;
+
+function studioMap(renderer){
+  const scene=new T.Scene();
+  const box=new T.Mesh(new T.BoxGeometry(8,8,8),new T.ShaderMaterial({
+    side:T.BackSide,toneMapped:false,
+    vertexShader:`varying vec3 ray;
+      void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader:`varying vec3 ray;
+      ${panels}
+      void main(){gl_FragColor=vec4(studio(normalize(ray)),1.);}`
+  }));
+  scene.add(box);
+  const generator=new T.PMREMGenerator(renderer);
+  const reflection=generator.fromScene(scene,0).texture;
+  generator.dispose();box.geometry.dispose();box.material.dispose();
+  return reflection;
+}
+
+function sapphire(){
+  return new T.ShaderMaterial({
+    transparent:true,depthWrite:false,toneMapped:false,
+    vertexShader:`varying vec3 n; varying vec2 face;
+      void main(){
+        face=position.xy/.0164;
+        // Blend the nearly flat centre into the bevel of the domed crystal.
+        float dome=smoothstep(.72,.975,normal.z)*smoothstep(.0325,.0335,position.z);
+        vec3 opticalNormal=normalize(vec3(.245*face,1.));
+        n=normalMatrix*normalize(mix(normal,opticalNormal,.78*dome));
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader:`varying vec3 n; varying vec2 face;
+      ${panels}
+      void main(){
+        vec3 N=normalize(n);
+        vec3 reflected=reflect(vec3(0.,0.,-1.),N);
+        vec3 l=studio(reflected);
+        float fresnel=.048+.8*pow(1.-clamp(N.z,0.,1.),5.);
+        float peak=max(max(l.r,l.g),l.b);
+        float fade=.46+.54*smoothstep(.04,.77,length(face));
+        float opacity=(1.-exp(-peak*(fresnel+.070)))*fade;
+        gl_FragColor=vec4(l/max(peak,.001),min(.68,opacity));
+        #include <colorspace_fragment>
+      }`
+  });
+}
 
 // Height and albedo maps in strap coordinates, shared across the two
 // halves of the band. The buckle and the leather loops are in the GLB.
@@ -80,7 +147,7 @@ function dialSurface(i,mobile){
 function caseDetails(i){
   const group=new T.Group();
   if(i===2)return group;
-  const metal=new T.MeshStandardMaterial({color:catalogue[i][3],metalness:.87,roughness:.27});
+  const metal=new T.MeshStandardMaterial({color:catalogue[i][3],metalness:.95,roughness:.18});
   const inset=new T.MeshStandardMaterial({color:0x303034,metalness:.62,roughness:.41});
   const trim=new T.MeshStandardMaterial({color:catalogue[i][6],metalness:.64,roughness:.24});
   function add(shape,x,y,z,material=metal){
@@ -113,15 +180,12 @@ export class Watch {
     this.camera=new T.OrthographicCamera(-1,1,1,-1,.1,10000);
     this.camera.position.z=5000;
     this.scene=new T.Scene();
-    const env=new RoomEnvironment();
-    const pmrem=new T.PMREMGenerator(this.renderer);
-    this.scene.environment=pmrem.fromScene(env,.04).texture;
-    this.scene.environmentIntensity=1.03;
-    env.dispose();pmrem.dispose();
-    const key=new T.DirectionalLight(0xffeed9,2.1);
-    key.position.set(-4,6,6);
+    this.scene.environment=studioMap(this.renderer);
+    this.scene.environmentIntensity=1.12;
+    const key=new T.DirectionalLight(0xffeed7,2.35);
+    key.position.set(4,5,6);
     this.group=new T.Group();
-    this.scene.add(key,new T.HemisphereLight(0xfffaf3,0x939fa9,.65),this.group);
+    this.scene.add(key,new T.HemisphereLight(0xfffaf3,0x939fa9,.32),this.group);
     // Closed wrist proxy. Only nearer fragments of the bracelet survive the depth test.
     const tube=new T.CylinderGeometry(1,1,1,80);
     tube.rotateZ(Math.PI/2);
@@ -148,7 +212,7 @@ export class Watch {
     this.solid=new T.Group();
     this.group.add(this.solid);
 
-this.photos=new Map();
+    this.photos=new Map();
     this.variants=new Map();
     this.metals=[];
     this.crowns=new T.Group();
@@ -163,6 +227,9 @@ this.photos=new Map();
       if(!o.isMesh)return;
       const m=o.material;
       m.side=T.FrontSide;
+      if(m.name==='Gold'){m.metalness=.97;m.roughness=.125}
+      if(m.name==='Satin'){m.metalness=.91;m.roughness=.28}
+      if(m.name==='Steel'){m.metalness=.96;m.roughness=.18}
       if(m.name==='Gold'||m.name==='Satin')this.metals.push(m);
       // The reference strap is wider than the occlusion proxy. Fit the outer
       // arcs to the proxy while leaving the lugs, crystal and case untouched.
@@ -205,11 +272,10 @@ this.photos=new Map();
         geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
         this.leather=m;
         m.clippingPlanes=[this.horizon];m.color.set(0xffffff);
-        m.roughness=.64;m.bumpScale=.000085;
+        m.roughness=.55;m.bumpScale=.000125;m.envMapIntensity=.55;
       }
       if(m.name==='Crystal'){
-        m.transparent=true;m.opacity=.115;m.depthWrite=false;m.roughness=.08;
-        this.crystal=m;
+        o.material=sapphire();
         o.renderOrder=3;
       }
       // The opaque dial hides the reference mechanism. Skip those draws.
@@ -262,9 +328,8 @@ this.photos=new Map();
       this.photos.delete(i);
       finish(false);
     });
-    const material=i===2?new T.MeshBasicMaterial({map:texture,toneMapped:false}):
-      new T.MeshStandardMaterial({map:texture,color:0x727272,emissiveMap:texture,
-        emissive:0xc7c7c7,metalness:.07,roughness:.64,toneMapped:false});
+    const material=new T.MeshLambertMaterial({map:texture,color:0x808080,emissiveMap:texture,
+      emissive:0xd9d9d9,toneMapped:false});
     const face=new T.Mesh(dialSurface(i,this.mobile),material);
     face.position.z=31.35;
     face.visible=false;
@@ -285,7 +350,6 @@ this.photos=new Map();
     this.crowns.visible=i!==4&&i!==5&&i!==6;
     this.bottomCrown.visible=!this.crowns.visible;
     for(const metal of this.metals)metal.color.set(catalogue[i][3]);
-    this.crystal.opacity=i===2?.115:.098;
     Object.assign(this.leather,variant.skin);
     this.leather.needsUpdate=true;
   }

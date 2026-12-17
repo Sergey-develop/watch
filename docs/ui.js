@@ -210,7 +210,7 @@ async function connect(){
   showStatus('boot');
   if(location.protocol==='file:'||!navigator.mediaDevices?.getUserMedia)return showStatus('error','insecure');
   try{
-    camera=await import('./fitting.js?89373f4fd2');
+    camera=await import('./fitting.js?6618dc6400');
     if(session===token)await camera.start(selected??0,(stage,reason)=>{
       if(token===session)cameraStatus(stage,reason);
     });
