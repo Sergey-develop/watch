@@ -309,6 +309,9 @@ this.photos=new Map();
       g.position.copy(pose.pos).addScaledVector(X.clone().applyQuaternion(pose.q),offset);
       g.quaternion.copy(pose.q);
       g.rotateX((options.flip?Math.PI:0)+options.roll*Math.PI/180);
+      // Turn the whole watch about the dial normal after anchoring the strap.
+      // The wrist axis and the outward-facing side stay unchanged.
+      g.rotateZ(Math.PI);
       g.scale.setScalar(pose.width/71*options.size/100);
       g.scale.y*=pose.contact??1;
       g.scale.z*=(pose.thickness??1)*(pose.contact??1);
